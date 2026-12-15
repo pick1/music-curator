@@ -51,43 +51,71 @@ def get_auth_url() -> str:
     return auth_manager.get_authorize_url()
 
 
+def _similarity(a: str, b: str) -> float:
+    """Simple token overlap similarity between two strings. Returns 0.0-1.0."""
+    import re
+    def tokens(s):
+        return set(re.sub(r'[^a-z0-9]', ' ', s.lower()).split())
+    ta, tb = tokens(a), tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / max(len(ta), len(tb))
+
+
+def _spotify_match_score(candidate: dict, artist: str, track: str) -> float:
+    """Score a Spotify candidate against identified artist/track. Returns 0.0-1.0."""
+    sp_track = candidate.get("name", "")
+    sp_artists = " ".join(a["name"] for a in candidate.get("artists", []))
+    track_sim = _similarity(sp_track, track)
+    artist_sim = _similarity(sp_artists, artist)
+    # Track name match is more important than artist
+    return track_sim * 0.6 + artist_sim * 0.4
+
+
+SPOTIFY_MATCH_THRESHOLD = 0.3
+
+
 def search_track(artist: str, track: str) -> Optional[dict]:
     """
-    Search for a track on Spotify.
+    Search for a track on Spotify with similarity verification.
 
     Args:
         artist: Artist name
         track: Track name
 
     Returns:
-        Spotify track object or None if not found
+        Spotify track object or None if not found / no confident match
     """
     sp = get_spotify_client()
 
     # Build query - try exact match first
     query = f'track:"{track}" artist:"{artist}"'
     results = sp.search(q=query, type="track", limit=5)
-
-    tracks = results.get("tracks", {}).get("items", [])
-    if tracks:
-        # Return the first (most relevant) result
-        return tracks[0]
+    candidates = results.get("tracks", {}).get("items", [])
 
     # Fallback: looser search
-    query = f"{track} {artist}"
-    results = sp.search(q=query, type="track", limit=10)
-    tracks = results.get("tracks", {}).get("items", [])
+    if not candidates:
+        query = f"{track} {artist}"
+        results = sp.search(q=query, type="track", limit=10)
+        candidates = results.get("tracks", {}).get("items", [])
 
-    if tracks:
-        # Try to find best match by comparing artist names
-        for t in tracks:
-            track_artists = [a["name"].lower() for a in t["artists"]]
-            if artist.lower() in track_artists:
-                return t
-        # If no artist match, return first result
-        return tracks[0]
+    if not candidates:
+        return None
 
-    return None
+    # Score all candidates and pick the best
+    scored = [(c, _spotify_match_score(c, artist, track)) for c in candidates]
+    scored.sort(key=lambda x: x[1], reverse=True)
+    best, best_score = scored[0]
+
+    sp_track = best.get("name", "")
+    sp_artists = ", ".join(a["name"] for a in best.get("artists", []))
+    print(f"[spotify] Best match: {sp_artists} - {sp_track} (score={best_score:.2f})")
+
+    if best_score < SPOTIFY_MATCH_THRESHOLD:
+        print(f"[spotify] Match score {best_score:.2f} below threshold {SPOTIFY_MATCH_THRESHOLD} — rejecting")
+        return None
+
+    return best
 
 
 def get_artist_genres(artist_id: str) -> list[str]:

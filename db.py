@@ -302,3 +302,44 @@ def track_already_exists(artist: str, track: str) -> Optional[dict]:
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def init_failed_identifications():
+    """Create failed_identifications table if not exists."""
+    import sqlite3
+    from config import DB_PATH
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS failed_identifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            track_id INTEGER,
+            source_url TEXT,
+            wrong_artist TEXT,
+            wrong_track TEXT,
+            correct_artist TEXT,
+            correct_track TEXT,
+            id_method TEXT,
+            notes TEXT,
+            logged_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def log_failed_identification(track_id: int, wrong_artist: str, wrong_track: str,
+                               correct_artist: str, correct_track: str,
+                               id_method: str, source_url: str, notes: str = None):
+    """Log a wrong identification for pipeline improvement."""
+    import sqlite3
+    from config import DB_PATH
+    from datetime import datetime
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("""
+        INSERT INTO failed_identifications
+        (track_id, source_url, wrong_artist, wrong_track, correct_artist, correct_track, id_method, notes, logged_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (track_id, source_url, wrong_artist, wrong_track, correct_artist, correct_track,
+          id_method, notes, datetime.utcnow().isoformat() + "Z"))
+    conn.commit()
+    conn.close()

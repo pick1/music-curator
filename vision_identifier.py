@@ -129,15 +129,38 @@ def identify_tracks_from_video(video_path: str) -> list[dict]:
         if len(artist) > 60:
             continue
 
-        # Normalize artist key for dedup (lowercase, strip punctuation)
+        # Normalize keys for dedup (lowercase, strip punctuation)
         artist_key = re.sub(r'[^a-z0-9]', '', artist.lower())
-        # Always overwrite -- later frame (track card) beats earlier (album card)
-        tracks[artist_key] = {
-            "artist": artist,
-            "track": track,
-            "timestamp_found": ts,
-            "id_method": "vision",
-            "confidence": "high",
-        }
+        track_key = re.sub(r'[^a-z0-9]', '', track.lower())
+
+        # Check if this track title already exists under a different artist key
+        # (handles OCR misreading artist name across frames for same track)
+        existing_track_key = None
+        for k, v in tracks.items():
+            existing_tk = re.sub(r'[^a-z0-9]', '', v["track"].lower())
+            if (existing_tk == track_key
+                    or _edit_distance(existing_tk, track_key) <= max(2, len(track_key) // 4)
+                    or existing_tk.startswith(track_key[:6]) and len(track_key) >= 6
+                    or track_key.startswith(existing_tk[:6]) and len(existing_tk) >= 6):
+                existing_track_key = k
+                break
+
+        if existing_track_key:
+            # Same track seen again — keep the one with longer/better artist name
+            existing_artist = tracks[existing_track_key]["artist"]
+            if len(artist) > len(existing_artist):
+                tracks[existing_track_key]["artist"] = artist
+                tracks[existing_track_key]["timestamp_found"] = ts
+        else:
+            # Fuzzy match artist key against existing keys
+            matched_key = _fuzzy_artist_key(artist_key, list(tracks.keys()))
+            # Always overwrite -- later frame (track card) beats earlier (album card)
+            tracks[matched_key] = {
+                "artist": artist,
+                "track": track,
+                "timestamp_found": ts,
+                "id_method": "vision",
+                "confidence": "high",
+            }
 
     return list(tracks.values())

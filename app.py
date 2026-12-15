@@ -14,7 +14,7 @@ from typing import Optional
 
 # Import our modules
 from reel_extractor import extract_reel_info, download_reel_audio, download_audio_with_fallback, download_reel_video
-from identifier import identify_track, is_multi_track_caption, looks_like_instagram_handle
+from identifier import identify_track, is_multi_track_caption, looks_like_instagram_handle, identify_tracks_from_caption, identify_tracks_from_audio_windows
 from genre import classify_genre, get_genre_display
 from spotify_client import (
     get_spotify_client,
@@ -34,6 +34,8 @@ from db import (
     get_recent,
     get_flagged,
     get_stats,
+    init_failed_identifications,
+    log_failed_identification,
 )
 from config import validate_config, GENRE_SLUGS, GENRE_TAXONOMY, USER_MIRROR_PLAYLISTS
 from vision_identifier import identify_tracks_from_video
@@ -98,6 +100,7 @@ def init_app():
 
         # Initialize database
         init_db()
+        init_failed_identifications()
         st.session_state.initialized = True
 
 
@@ -139,35 +142,170 @@ def process_reel_pipeline(url: str) -> dict:
             except Exception as e:
                 print(f"Audio download failed: {e}")
                 audio_path = None
+
+            # Also download video for parallel vision identification
+            video_path = None
+            try:
+                video_path = download_reel_video(url, tmpdir)
+            except Exception as e:
+                print(f"Video download failed: {e}")
             status.update(label="Extracting reel info...", state="complete")
 
         # Step 2: Identify track (check for multi-track)
         with st.status("Identifying track...", expanded=True) as status:
-            identification = identify_track(info, audio_path)
-            # Also trigger vision if caption parse returned an IG handle as artist
-            if (not identification.get("multi_track")
-                    and identification.get("id_method") == "caption"
-                    and looks_like_instagram_handle(identification.get("artist", ""))):
-                identification["multi_track"] = True
+            from identifier import identify_parallel, identify_tracks_from_caption
+            
+            # First check caption for multiple tracks (fast, no media needed)
+            caption_tracks = identify_tracks_from_caption(info)
+            if len(caption_tracks) > 1:
+                # Multi-track reel detected via caption
+                identification = {
+                    "artist": None,
+                    "track": None,
+                    "album": None,
+                    "id_method": "multi_track_caption",
+                    "confidence": "high",
+                    "multi_track": True,
+                }
+            else:
+                # Single track or no tracks - use original identify_track
+                identification = identify_track(info, audio_path=None)
+                # If caption parse failed, run Whisper + Vision in parallel
+                if not identification.get("artist") or not identification.get("track"):
+                    if not identification.get("multi_track"):
+                        parallel_result = identify_parallel(audio_path, video_path)
+                        if parallel_result:
+                            identification = parallel_result
+                        else:
+                            # Fall back to audio fingerprinting
+                            identification = identify_track(info, audio_path)
+                # Also trigger vision if caption parse returned an IG handle as artist
+                if (not identification.get("multi_track")
+                        and identification.get("id_method") == "caption"
+                        and looks_like_instagram_handle(identification.get("artist", ""))):
+                    identification["multi_track"] = True
 
             if identification.get("multi_track"):
-                status.update(label="Multi-track reel detected — scanning frames...", state="complete")
-                # Download video and run vision extraction
-                video_path = download_reel_video(url, tmpdir)
-                tracks_found = identify_tracks_from_video(video_path)
+                status.update(label="Multi-track reel detected — extracting from caption...", state="complete")
                 
-                if not tracks_found:
+                # caption_tracks already computed above
+                
+                # Step 1b: Detect expected track count from caption (e.g., "3 tracks", "top 5 songs")
+                import re
+                expected_tracks = 0
+                caption_text = (info.get("description") or "") + "\n" + (info.get("title") or "")
+                match = re.search(r'\b(\d+)\s+(?:tracks?|songs?)\b', caption_text, re.IGNORECASE)
+                if match:
+                    expected_tracks = int(match.group(1))
+                match = re.search(r'\btop\s+(\d+)\s+(?:tracks?|songs?)\b', caption_text, re.IGNORECASE)
+                if match:
+                    expected_tracks = int(match.group(1))
+                
+                # Step 2: Get tracks from vision (video frames) as fallback
+                vision_tracks = []
+                try:
+                    video_path = download_reel_video(url, tmpdir)
+                    vision_tracks = identify_tracks_from_video(video_path)
+                except Exception as e:
+                    print(f"[pipeline] Vision extraction failed: {e}")
+                
+                # Step 3: Merge caption + vision, deduplicate with fuzzy matching
+                import re
+                
+                def _edit_distance(a: str, b: str) -> int:
+                    """Levenshtein distance for fuzzy matching."""
+                    if a == b:
+                        return 0
+                    if len(a) < len(b):
+                        a, b = b, a
+                    prev = list(range(len(b) + 1))
+                    for i, ca in enumerate(a):
+                        curr = [i + 1]
+                        for j, cb in enumerate(b):
+                            curr.append(min(prev[j] + (ca != cb), curr[-1] + 1, prev[j + 1] + 1))
+                        prev = curr
+                    return prev[-1]
+                
+                def _norm(s: str) -> str:
+                    return re.sub(r'[^a-z0-9]', '', s.strip().lower())
+                
+                def _track_key(track_dict: dict) -> str:
+                    """Normalized track name for matching."""
+                    return _norm(track_dict.get("track") or "")
+                
+                def _artist_key(track_dict: dict) -> str:
+                    """Normalized artist name for matching."""
+                    return _norm(track_dict.get("artist") or "")
+                
+                # Deduplication: group by track name, keep best artist per track
+                # Strategy: caption tracks have priority, but vision may have better artist names
+                track_groups = {}  # track_key -> list of track dicts
+                
+                for t in caption_tracks + vision_tracks:
+                    tkey = _track_key(t)
+                    if not tkey:
+                        continue
+                    if tkey not in track_groups:
+                        track_groups[tkey] = []
+                    track_groups[tkey].append(t)
+                
+                merged_tracks = []
+                for tkey, candidates in track_groups.items():
+                    # Pick the candidate with the longest/most complete artist name
+                    best = max(candidates, key=lambda c: len(_artist_key(c)))
+                    merged_tracks.append(best)
+                
+                # Step 4: Audio windowing fallback if we have fewer tracks than expected
+                if expected_tracks and len(merged_tracks) < expected_tracks and audio_path:
+                    status.update(label=f"Caption found {len(merged_tracks)}/{expected_tracks} tracks — trying audio fingerprinting...", state="running")
+                    audio_tracks = identify_tracks_from_audio_windows(
+                        audio_path, 
+                        expected_tracks=expected_tracks,
+                        max_shazam_calls=6
+                    )
+                    # Add audio tracks to groups and re-merge
+                    for t in audio_tracks:
+                        tkey = _track_key(t)
+                        if not tkey:
+                            continue
+                        if tkey not in track_groups:
+                            track_groups[tkey] = []
+                        track_groups[tkey].append(t)
+                    
+                    # Re-merge
+                    merged_tracks = []
+                    for tkey, candidates in track_groups.items():
+                        best = max(candidates, key=lambda c: len(_artist_key(c)))
+                        merged_tracks.append(best)
+                
+                if not merged_tracks:
                     # Cleanup temp files
                     if tmpdir and os.path.exists(tmpdir):
                         import shutil
                         shutil.rmtree(tmpdir, ignore_errors=True)
-                    return {"success": False, "error": "No tracks identified from video frames"}
+                    return {"success": False, "error": "No tracks identified from caption, video frames, or audio"}
                 
-                status.update(label=f"Found {len(tracks_found)} tracks", state="complete")
+                status.update(label=f"Found {len(merged_tracks)} unique tracks", state="complete")
                 
                 # Process each track through the normal pipeline
                 results = []
-                for track_info in tracks_found:
+                for track_info in merged_tracks:
+                    artist = track_info.get("artist")
+                    track = track_info.get("track")
+                    # Skip if already in DB (by artist+track)
+                    existing = track_already_exists(artist, track)
+                    if existing:
+                        results.append({
+                            "success": False,
+                            "duplicate": True,
+                            "existing": existing,
+                            "data": {
+                                "artist": artist,
+                                "track": track,
+                                "id_method": track_info.get("id_method"),
+                            }
+                        })
+                        continue
                     result = process_single_track(url, track_info, info)
                     results.append(result)
                 
@@ -188,6 +326,27 @@ def process_reel_pipeline(url: str) -> dict:
             album = identification.get("album")
             id_method = identification.get("id_method")
             status.update(label="Identifying track...", state="complete")
+
+        if not artist or not track:
+            # Vision fallback — try reading album art / text overlay from video frames
+            with st.status("Caption/audio failed — trying vision fallback...", expanded=True) as status:
+                try:
+                    video_path = download_reel_video(url, tmpdir)
+                    vision_tracks = identify_tracks_from_video(video_path)
+                    if vision_tracks:
+                        # Take the first (or only) result
+                        vision_hit = vision_tracks[0]
+                        artist = vision_hit.get("artist")
+                        track = vision_hit.get("track")
+                        album = vision_hit.get("album")
+                        id_method = "vision"
+                        identification = vision_hit
+                        status.update(label=f"Vision found: {artist} - {track}", state="complete")
+                    else:
+                        status.update(label="Vision found nothing", state="error")
+                except Exception as vision_err:
+                    print(f"[pipeline] Vision fallback failed: {vision_err}")
+                    status.update(label="Vision fallback failed", state="error")
 
         if not artist or not track:
             # Cleanup temp files
@@ -574,9 +733,44 @@ def render_track_card(track: dict, show_actions: bool = False, context: str = 'd
                         st.session_state.pop(f"resolving_{track['id']}", None)
                         st.rerun()
         with col3:
-            if st.button(f"📝 Notes", key=f"notes_{context}_{track['id']}"):
-                # TODO: show notes editor
-                st.info("Notes editor not implemented yet")
+            if st.button(f"🚫 Wrong ID", key=f"wrong_{context}_{track['id']}"):
+                st.session_state[f"correcting_{track['id']}"] = True
+            if st.session_state.get(f"correcting_{track['id']}"):
+                st.warning(f"Correct identification for this track:")
+                correct_artist = st.text_input("Correct artist", value=track.get("artist", ""), key=f"cart_{context}_{track['id']}")
+                correct_track = st.text_input("Correct track", value=track.get("track", ""), key=f"ctrk_{context}_{track['id']}")
+                correct_notes = st.text_input("Notes (optional)", key=f"cnotes_{context}_{track['id']}")
+                col_save, col_cancel = st.columns(2)
+                with col_save:
+                    if st.button("💾 Save correction", key=f"save_corr_{context}_{track['id']}"):
+                        if correct_artist and correct_track:
+                            # Log the wrong identification
+                            log_failed_identification(
+                                track_id=track["id"],
+                                wrong_artist=track.get("artist", ""),
+                                wrong_track=track.get("track", ""),
+                                correct_artist=correct_artist,
+                                correct_track=correct_track,
+                                id_method=track.get("id_method", "unknown"),
+                                source_url=track.get("source_url", ""),
+                                notes=correct_notes or None,
+                            )
+                            # Update the track record
+                            update_track(track["id"],
+                                artist=correct_artist,
+                                track=correct_track,
+                                flagged=1,
+                                flag_reason="Corrected — re-classify manually",
+                            )
+                            st.session_state.pop(f"correcting_{track['id']}", None)
+                            st.success(f"Correction saved. Track flagged for re-classification.")
+                            st.rerun()
+                        else:
+                            st.error("Both artist and track are required.")
+                with col_cancel:
+                    if st.button("❌ Cancel", key=f"cancel_corr_{context}_{track['id']}"):
+                        st.session_state.pop(f"correcting_{track['id']}", None)
+                        st.rerun()
 
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -609,7 +803,7 @@ def main():
         load_dotenv('/home/dp/projects/music-curator/.env')
         _, col, _ = st.columns([1, 1, 1])
         with col:
-            password = st.text_input("", type="password", placeholder="Enter password")
+            password = st.text_input("Password", type="password", placeholder="Enter password", label_visibility="collapsed")
             if st.button("Enter", use_container_width=True):
                 if password == os.getenv("DISCO_PASSWORD", ""):
                     st.session_state.logged_in = True
@@ -658,8 +852,8 @@ def main():
         st.markdown("---")
         st.caption("🎵 ID Chain")
         st.caption("1. Caption parse")
-        st.caption("2. AcoustID (free)")
-        st.caption("3. AudD (trial → Sep 24)")
+        st.caption("2. Whisper transcription")
+        st.caption("3. AcoustID (free) → Shazam")
 
     # Sidebar
     with st.sidebar:

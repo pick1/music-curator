@@ -118,6 +118,9 @@ def classify_with_openrouter(
         )
 
         raw = response.choices[0].message.content
+        if raw is None:
+            # Some models return None content with reasoning in other fields
+            raw = getattr(response.choices[0].message, "reasoning", None) or ""
         if not raw:
             raise ValueError("Model returned empty content")
         raw = raw.strip()

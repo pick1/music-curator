@@ -237,7 +237,7 @@ SPOTIFY_GENRE_TO_SLUG = {
 # -----------------------------------------------------------------------------
 # OpenRouter Configuration
 # -----------------------------------------------------------------------------
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat-v3-5")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "mistralai/mistral-7b-instruct")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 # -----------------------------------------------------------------------------
@@ -301,3 +301,6 @@ def validate_config() -> list[str]:
         if not value:
             missing.append(name)
     return missing
+# RapidAPI Shazam Song Recognition
+RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY")
+RAPIDAPI_HOST = os.getenv("RAPIDAPI_HOST")
