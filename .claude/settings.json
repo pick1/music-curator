@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git stash*)",
+      "Bash(git pull*)",
+      "Bash(git clean*)",
+      "Bash(git reset --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout HEAD -- *)",
+      "Bash(git restore *)",
+      "Bash(pkill*)",
+      "Bash(killall*)",
+      "Bash(*.env*)",
+      "Bash(*music_curator.db*)",
+      "Bash(git rebase*)",
+      "Bash(git merge*)",
+      "Bash(git checkout .*)",
+      "Read(.env)",
+      "Read(/home/dp/projects/music-curator/.env)",
+      "Read(/home/dp/projects/music-curator/music_curator.db)",
+      "Edit(.env)",
+      "Edit(/home/dp/projects/music-curator/.env)",
+      "Edit(/home/dp/projects/music-curator/music_curator.db)",
+      "Write(.env)",
+      "Write(/home/dp/projects/music-curator/.env)",
+      "Write(/home/dp/projects/music-curator/music_curator.db)"
+    ]
+  }
+}
