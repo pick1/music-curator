@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T21:30:00Z",
+  "title": "Design System: DISCO",
+  "extensions": {
+    "colorMeta": {
+      "black": { "role": "ground", "displayName": "Black", "canonical": "#050605", "tonalRamp": ["#020302", "#050605", "#0A0C0A", "#141614", "#1E201E", "#2E302E", "#505250", "#8A8C8A"] },
+      "panel": { "role": "surface", "displayName": "Panel", "canonical": "#0E0B07", "tonalRamp": ["#060503", "#0E0B07", "#1A1610", "#26211A", "#332C24", "#4D4538", "#7A6F60", "#B0A594"] },
+      "rust": { "role": "structural", "displayName": "Crosshair Rust", "canonical": "#3C2311", "tonalRamp": ["#1A0F07", "#3C2311", "#5E3A1E", "#80522C", "#A26A3A", "#B88558", "#D4A87E", "#F0D0B0"] },
+      "orange-dim": { "role": "tertiary", "displayName": "Dim Orange", "canonical": "#8A4C23", "tonalRamp": ["#3D2010", "#8A4C23", "#A86030", "#C6743D", "#D48A52", "#E0A06B", "#ECB88A", "#F8D4B2"] },
+      "orange-mid": { "role": "secondary", "displayName": "Mid Orange", "canonical": "#C76C30", "tonalRamp": ["#4A2810", "#C76C30", "#D47E42", "#E09058", "#E8A270", "#F0B48A", "#F6C8A8", "#FCE0CC"] },
+      "orange": { "role": "primary", "displayName": "Signal Orange", "canonical": "#FF8A3D", "tonalRamp": ["#5A2E10", "#FF8A3D", "#FFA060", "#FFB27F", "#FFC49E", "#FFD4B8", "#FFE4D2", "#FFF2EA"] },
+      "text": { "role": "text", "displayName": "Parchment", "canonical": "#F2E6DA", "tonalRamp": ["#4A3E32", "#7A6E62", "#A09488", "#B8ACA0", "#D0C4B8", "#E0D4C8", "#F2E6DA", "#FAF4EE"] },
+      "muted": { "role": "text-secondary", "displayName": "Dust", "canonical": "#A08670", "tonalRamp": ["#3A2E24", "#5A4E42", "#7A6E5E", "#A08670", "#B49E88", "#C8B6A2", "#DCCCBC", "#F0E4D8"] },
+      "warning": { "role": "semantic-warning", "displayName": "Warning Amber", "canonical": "#E0A030", "tonalRamp": ["#4A3510", "#8A6420", "#C08A28", "#E0A030", "#E8B450", "#F0C870", "#F6DA98", "#FCF0CC"] },
+      "error": { "role": "semantic-error", "displayName": "Error Red", "canonical": "#E5484D", "tonalRamp": ["#4A1012", "#8A2024", "#C03038", "#E5484D", "#EC6468", "#F28488", "#F8A8AA", "#FCD4D4"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Page title and DISCO wordmark only. Michroma uppercase at 2.1rem with 0.18em tracking." },
+      "body": { "displayName": "Body", "purpose": "All running text, track metadata, reasoning blocks. Chakra Petch at default size." },
+      "label": { "displayName": "Label", "purpose": "Buttons, tab labels, metric labels. Chakra Petch 600 uppercase with 0.14em tracking." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "button-hover", "value": "background 0.2s ease", "purpose": "Button background fill transition on hover." }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main CTA button — solid signal orange, squared, uppercase.",
+      "html": "<button class=\"ds-btn-primary\">PROCESS REEL</button>",
+      "css": ".ds-btn-primary { background: #FF8A3D; color: #050605; border: 1px solid #FF8A3D; border-radius: 0; text-transform: uppercase; letter-spacing: 0.14em; font-family: 'Chakra Petch', system-ui, sans-serif; font-weight: 600; padding: 0.5rem 1rem; cursor: pointer; transition: background 0.2s ease; } .ds-btn-primary:hover { background: #FFA366; border-color: #FFA366; } .ds-btn-primary:focus-visible { outline: 2px solid #FF8A3D; outline-offset: 2px; } .ds-btn-primary:active { background: #C76C30; }"
+    },
+    {
+      "name": "Outlined Button",
+      "kind": "button",
+      "refersTo": "button-outlined",
+      "description": "Default button — outlined orange, fills on hover.",
+      "html": "<button class=\"ds-btn-outlined\">DELETE</button>",
+      "css": ".ds-btn-outlined { background: transparent; color: #FF8A3D; border: 1px solid #FF8A3D; border-radius: 0; text-transform: uppercase; letter-spacing: 0.14em; font-family: 'Chakra Petch', system-ui, sans-serif; font-weight: 600; padding: 0.5rem 1rem; cursor: pointer; transition: background 0.2s ease, color 0.2s ease; } .ds-btn-outlined:hover { background: #FF8A3D; color: #050605; } .ds-btn-outlined:focus-visible { outline: 2px solid #FF8A3D; outline-offset: 2px; } .ds-btn-outlined:active { background: #C76C30; color: #050605; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Data-entry field — dark panel background, rust border, orange on focus.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"https://www.instagram.com/reel/...\" />",
+      "css": ".ds-input { background: #0E0B07; color: #F2E6DA; border: 1px solid #3C2311; border-radius: 0; padding: 0.6rem 0.8rem; font-family: 'Chakra Petch', system-ui, sans-serif; caret-color: #FF8A3D; width: 100%; box-sizing: border-box; } .ds-input:focus { border-color: #FF8A3D; outline: none; } .ds-input::placeholder { color: #A08670; }"
+    },
+    {
+      "name": "Metric Card",
+      "kind": "card",
+      "refersTo": "metric",
+      "description": "Instrument readout — panel with orange left accent, Michroma value.",
+      "html": "<div class=\"ds-metric\"><span class=\"ds-metric-label\">TOTAL TRACKS</span><span class=\"ds-metric-value\">42</span></div>",
+      "css": ".ds-metric { background: #0E0B07; border: 1px solid #3C2311; border-left: 3px solid #FF8A3D; padding: 0.8rem 1rem; } .ds-metric-label { display: block; text-transform: uppercase; letter-spacing: 0.14em; color: #A08670; font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 0.75rem; } .ds-metric-value { display: block; font-family: 'Michroma', sans-serif; color: #FF8A3D; font-size: 1.5rem; margin-top: 0.25rem; }"
+    },
+    {
+      "name": "Track Card",
+      "kind": "card",
+      "refersTo": null,
+      "description": "Intelligence report — status-colored border encodes track state.",
+      "html": "<div class=\"ds-track-card ds-track-card--added\"><div class=\"ds-track-card__content\"><strong class=\"ds-track-card__title\">Track Name</strong><em class=\"ds-track-card__artist\">by Artist Name</em><span class=\"ds-badge ds-badge--high\">House / Dance (high)</span></div><div class=\"ds-track-card__status\"><span class=\"ds-status ds-status--success\">&#10003; Spotify</span><span class=\"ds-status ds-status--success\">&#10003; Added</span></div></div>",
+      "css": ".ds-track-card { background: #0E0B07; border: 2px solid #888888; padding: 1rem; display: flex; gap: 1rem; } .ds-track-card--added { border-color: #FF8A3D; } .ds-track-card--found { border-color: #ffaa00; } .ds-track-card--flagged { border-color: #ff4444; } .ds-track-card__content { flex: 3; } .ds-track-card__title { display: block; color: #F2E6DA; font-family: 'Chakra Petch', system-ui, sans-serif; } .ds-track-card__artist { display: block; color: #A08670; font-family: 'Chakra Petch', system-ui, sans-serif; font-style: italic; } .ds-track-card__status { flex: 1; display: flex; flex-direction: column; gap: 0.25rem; } .ds-status { font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 0.85rem; } .ds-status--success { color: #4ade80; } .ds-status--warning { color: #ffaa00; } .ds-status--error { color: #ff4444; } .ds-badge { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 0.3rem; font-size: 0.8rem; font-family: 'Chakra Petch', system-ui, sans-serif; } .ds-badge--high { background: rgba(255,138,61,0.12); color: #FF8A3D; } .ds-badge--low { background: rgba(255,170,0,0.12); color: #ffaa00; } .ds-badge--manual { background: rgba(255,68,68,0.12); color: #ff4444; }"
+    },
+    {
+      "name": "Tab Bar",
+      "kind": "nav",
+      "refersTo": null,
+      "description": "Mission mode selector — rust underline with orange active highlight.",
+      "html": "<div class=\"ds-tabs\"><button class=\"ds-tab ds-tab--active\">ADD TRACK</button><button class=\"ds-tab\">LIBRARY</button><button class=\"ds-tab\">FLAGGED</button></div>",
+      "css": ".ds-tabs { display: flex; border-bottom: 1px solid #3C2311; gap: 0; } .ds-tab { background: transparent; border: none; color: #A08670; text-transform: uppercase; letter-spacing: 0.14em; font-family: 'Chakra Petch', system-ui, sans-serif; font-weight: 600; padding: 0.75rem 1.25rem; cursor: pointer; border-bottom: 2px solid transparent; transition: color 0.15s ease; } .ds-tab:hover { color: #F2E6DA; } .ds-tab--active { color: #FF8A3D; border-bottom-color: #FF8A3D; } .ds-tab:focus-visible { outline: 2px solid #FF8A3D; outline-offset: -2px; }"
+    },
+    {
+      "name": "Expander",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "Classified detail panel — collapsed by default, rust-bordered.",
+      "html": "<details class=\"ds-expander\"><summary class=\"ds-expander__summary\">View details</summary><div class=\"ds-expander__content\">Expanded content here.</div></details>",
+      "css": ".ds-expander { background: #0E0B07; border: 1px solid #3C2311; border-radius: 0; } .ds-expander__summary { padding: 0.75rem 1rem; cursor: pointer; color: #F2E6DA; font-family: 'Chakra Petch', system-ui, sans-serif; list-style: none; } .ds-expander__summary:hover { color: #FF8A3D; } .ds-expander__summary::-webkit-details-marker { display: none; } .ds-expander__content { padding: 0 1rem 1rem; color: #F2E6DA; font-family: 'Chakra Petch', system-ui, sans-serif; }"
+    },
+    {
+      "name": "Triple-Stripe Divider",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "Brand signature — three horizontal bars at decreasing opacity from the logo.",
+      "html": "<div class=\"ds-stripes\"><span></span><span></span><span></span></div>",
+      "css": ".ds-stripes { margin: 0.75rem 0 1.25rem; } .ds-stripes span { display: block; height: 3px; background: #FF8A3D; margin: 4px 0; } .ds-stripes span:nth-child(2) { opacity: 0.7; } .ds-stripes span:nth-child(3) { opacity: 0.4; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Signal Station",
+    "overview": "DISCO looks like a covert listening post tuned to a frequency no one else monitors. The interface is built from the same visual DNA as its logo: signal orange (#FF8A3D) burning against near-total black (#050605), with rust-colored borders drawn from the crosshair reticle. Every surface reads as an instrument panel — dark, precise, purpose-built for the operator who already knows what the readouts mean. The aesthetic is military-operational, not decorative. Typography is wide-tracked and uppercase (Michroma for designations, Chakra Petch for data), buttons are squared-off and outlined like selector switches, and panels emerge through tonal layering rather than shadows. The triple-stripe motif from the logo — three horizontal bars at decreasing opacity — is the system's signature divider. This is not a consumer music app. It is not a generic dashboard. There are no rounded corners, no friendly gradients, no album art grids. The orange is a signal, not a decoration — it marks what matters, confirms what succeeded, and identifies what needs attention.",
+    "keyCharacteristics": [
+      "Signal-orange accent on near-black ground, with rust borders and warm off-white text",
+      "Zero border-radius throughout — every element is squared off",
+      "Flat elevation through tonal layering (black → panel), never shadows",
+      "All-uppercase headings and labels with wide letter-spacing",
+      "Operational voice: status indicators, not illustrations; classification badges, not tags"
+    ],
+    "rules": [
+      { "name": "The One Signal Rule", "body": "Orange is the only chromatic accent in the core UI. Status colors (amber, red) appear only in their designated semantic roles — warnings and errors. No blue, no green, no purple enters the palette except through Streamlit's built-in alert components, which are overridden to use panel backgrounds with colored left borders.", "section": "colors" },
+      { "name": "The Terminal Rule", "body": "All headings and interactive labels are uppercase with letter-spacing. This is non-negotiable — it is the system's primary typographic identity, connecting every label to the military/intelligence register of the logo.", "section": "typography" },
+      { "name": "The Flat Ground Rule", "body": "Never introduce box-shadow, drop-shadow, or filter: shadow to this system. If a new element needs visual separation, give it a Panel background and a Rust border. The logo itself is flat; the interface follows.", "section": "elevation" },
+      { "name": "The Square Edge Rule", "body": "New components get border-radius: 0. Do not introduce rounded corners, pills, or circles except for intentional data-badge exceptions following the confidence badge pattern.", "section": "shapes" }
+    ],
+    "dos": [
+      "Do use Signal Orange (#FF8A3D) as the sole chromatic accent outside of semantic status colors.",
+      "Do keep all headings and labels uppercase with letter-spacing — Michroma at 0.18em for headings, Chakra Petch at 0.14em for labels.",
+      "Do use tonal layering (Black → Panel) instead of shadows for depth.",
+      "Do use 1px Rust borders for structural separation and status-colored 2px borders on track cards.",
+      "Do keep border-radius: 0 on all structural elements.",
+      "Do use the chart ramp (brightest → darkest) for data visualization, starting with Signal Orange."
+    ],
+    "donts": [
+      "Don't introduce box-shadow or drop-shadow anywhere. The system is flat.",
+      "Don't add rounded corners, pill shapes, or circular elements to structural UI (badges are the exception).",
+      "Don't use blue, green, purple, or any non-orange chromatic color for accents. Status amber and red are semantic-only.",
+      "Don't mix font families — Michroma is for headings and metric values, Chakra Petch is for everything else. Never use Michroma for body text.",
+      "Don't use lowercase or untracked text for headings, tabs, button labels, or metric labels.",
+      "Don't use Streamlit's default styling — override rounded corners, colored backgrounds, and default fonts to match the system."
+    ]
+  }
+}
