@@ -51,38 +51,9 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Custom CSS for dark theme accents
-st.markdown("""
-<style>
-    .stProgress > div > div > div > div {
-        background-color: #00ff88;
-    }
-    .success-box {
-        padding: 1rem;
-        border-radius: 0.5rem;
-        background-color: #004400;
-        border: 1px solid #00ff88;
-    }
-    .warning-box {
-        padding: 1rem;
-        border-radius: 0.5rem;
-        background-color: #444400;
-        border: 1px solid #ffaa00;
-    }
-    .error-box {
-        padding: 1rem;
-        border-radius: 0.5rem;
-        background-color: #440000;
-        border: 1px solid #ff4444;
-    }
-    .info-box {
-        padding: 1rem;
-        border-radius: 0.5rem;
-        background-color: #000044;
-        border: 1px solid #0088ff;
-    }
-</style>
-""", unsafe_allow_html=True)
+from theme import apply_theme, login_header
+apply_theme()
+
 
 
 # -----------------------------------------------------------------------------
@@ -613,10 +584,10 @@ def render_track_card(track: dict, show_actions: bool = False, context: str = 'd
         border_color = "#ff4444"
         bg_color = "#440000"
     elif track.get("added_to_spotify"):
-        border_color = "#00ff88"
+        border_color = "#FF8A3D"
         bg_color = "#004400"
     elif track.get("spotify_found"):
-        border_color = "#ffaa00"
+        border_color = "#E0A030"
         bg_color = "#444400"
     else:
         border_color = "#888888"
@@ -646,8 +617,8 @@ def render_track_card(track: dict, show_actions: bool = False, context: str = 'd
         genre_display = track.get("genre_display") or get_genre_display(track.get("genre_slug", ""))
         confidence = track.get("genre_confidence", "unknown")
         confidence_color = {
-            "high": "#00ff88",
-            "low": "#ffaa00",
+            "high": "#FF8A3D",
+            "low": "#E0A030",
             "manual": "#ff4444",
         }.get(confidence, "#888888")
         st.markdown(
@@ -784,20 +755,7 @@ def main():
     if "logged_in" not in st.session_state:
         st.session_state.logged_in = False
     if not st.session_state.logged_in:
-        st.markdown(
-            '<link href="https://fonts.googleapis.com/css2?family=Syne:wght@800&display=swap" rel="stylesheet">',
-            unsafe_allow_html=True
-        )
-        st.markdown("""
-            <style>
-            .disco-header { font-family: 'Syne', sans-serif; font-size: 42px; font-weight: 800; color: #00ff88; letter-spacing: 0.18em; text-shadow: 0 0 30px rgba(0,255,136,0.4); margin-bottom: 0; line-height: 1; }
-            .disco-sub { font-family: 'Syne', sans-serif; font-size: 13px; font-weight: 800; color: #888; letter-spacing: 0.25em; text-transform: uppercase; margin-top: 4px; }
-            </style>
-            <div style='text-align:center;margin-top:80px'>
-            <div class='disco-header'>DISCO</div>
-            </div>
-        """, unsafe_allow_html=True)
-        st.markdown("<br>", unsafe_allow_html=True)
+        login_header()
         import os
         from dotenv import load_dotenv
         load_dotenv('/home/dp/projects/music-curator/.env')
@@ -812,32 +770,7 @@ def main():
                     st.error("Incorrect password")
         st.stop()  # Stop further execution if not logged in
 
-    st.markdown(
-        '<link href="https://fonts.googleapis.com/css2?family=Syne:wght@800&display=swap" rel="stylesheet">',
-        unsafe_allow_html=True
-    )
     st.markdown("""
-        <style>
-        .disco-header {
-            font-family: 'Syne', sans-serif;
-            font-size: 42px;
-            font-weight: 800;
-            color: #00ff88;
-            letter-spacing: 0.18em;
-            text-shadow: 0 0 30px rgba(0,255,136,0.4);
-            margin-bottom: 0;
-            line-height: 1;
-        }
-        .disco-sub {
-            font-family: 'Syne', sans-serif;
-            font-size: 13px;
-            font-weight: 800;
-            color: #888;
-            letter-spacing: 0.25em;
-            text-transform: uppercase;
-            margin-top: 4px;
-        }
-        </style>
         <div class="disco-header">DISCO</div>
         <div class="disco-sub">Music Curator — Instagram → Spotify</div>
         <br>
@@ -875,14 +808,14 @@ def main():
 
     # Tab 1: Add Track
     with tab1:
-            st.subheader("Process Instagram Reel")
+            st.caption("INTERCEPT · CLASSIFY · ROUTE")
             url = st.text_input(
                 "Paste Instagram Reel URL",
                 placeholder="https://www.instagram.com/reel/XXXXXXX/",
                 help="Paste a direct link to an Instagram Reel containing music"
             )
 
-            if st.button("🔍 Process Reel", type="primary", disabled=not url):
+            if st.button("PROCESS REEL", type="primary", disabled=not url):
                 if url:
                     result = process_reel_pipeline(url)
                 
@@ -914,8 +847,8 @@ def main():
                                         genre_display = track_result['data'].get('genre_display') or get_genre_display(track_result['data'].get('genre_slug', ''))
                                         confidence = track_result['data'].get('genre_confidence', 'unknown')
                                         confidence_color = {
-                                            'high': '#00ff88',
-                                            'low': '#ffaa00',
+                                            'high': '#FF8A3D',
+                                            'low': '#E0A030',
                                             'manual': '#ff4444',
                                         }.get(confidence, '#888888')
                                         st.markdown(
