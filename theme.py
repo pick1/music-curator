@@ -49,7 +49,8 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {{
   font-family: 'Chakra Petch', system-ui, sans-serif;
 }}
 [data-testid="stHeader"] {{ background: transparent; }}
-.stApp p, .stApp li, .stApp label, .stApp span, .stApp div {{ font-family: 'Chakra Petch', system-ui, sans-serif; }}
+.stApp p, .stApp li, .stApp label, .stApp div {{ font-family: 'Chakra Petch', system-ui, sans-serif; }}
+[data-testid="stIconMaterial"] {{ font-family: 'Material Symbols Rounded' !important; }}
 .stApp a {{ color: var(--disco-orange); }}
 
 /* Headings: wide, uppercase, tracked out like the wordmark */
@@ -132,10 +133,46 @@ div[data-baseweb="input"]:focus-within, div[data-baseweb="textarea"]:focus-withi
   color: var(--disco-orange);
 }}
 
-/* Tabs */
-[data-baseweb="tab-list"] {{ border-bottom: 1px solid var(--disco-rust); }}
-[data-baseweb="tab"] {{ text-transform: uppercase; letter-spacing: 0.14em; }}
-[data-baseweb="tab-highlight"] {{ background: var(--disco-orange) !important; }}
+/* Tabs: box style */
+[data-baseweb="tab-list"] {{ border-bottom: none !important; gap: 0 !important; }}
+[data-baseweb="tab"] {{
+  border: 1px solid var(--disco-rust) !important;
+  padding: 12px 18px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--disco-orange) !important;
+  background: transparent !important;
+}}
+[data-baseweb="tab"][aria-selected="true"] {{
+  background: var(--disco-orange) !important;
+  color: var(--disco-black) !important;
+  border-color: var(--disco-orange) !important;
+}}
+[data-baseweb="tab-highlight"] {{ display: none !important; }}
+
+/* Sidebar operator toggles */
+[data-testid="stSidebar"] [data-baseweb="radio"] {{
+  border: 1px solid var(--disco-rust) !important;
+  padding: 10px 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+  justify-content: center;
+}}
+[data-testid="stSidebar"] [data-baseweb="radio"] > div:first-child {{
+  display: none !important;
+}}
+[data-testid="stSidebar"] [data-baseweb="radio"]:has(input:checked) {{
+  background: var(--disco-orange) !important;
+  border-color: var(--disco-orange) !important;
+}}
+[data-testid="stSidebar"] [data-baseweb="radio"]:has(input:checked) > div:last-child {{
+  color: var(--disco-black) !important;
+}}
+[data-testid="stSidebar"] [role="radiogroup"] {{
+  gap: 0 !important;
+}}
 
 /* Expanders, alerts, JSON, tables */
 [data-testid="stExpander"] details {{
@@ -176,6 +213,14 @@ div[data-baseweb="input"]:focus-within, div[data-baseweb="textarea"]:focus-withi
 
 STRIPES = '<div class="disco-stripes"><span></span><span></span><span></span></div>'
 
+_RING_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="36" height="36">'
+    '<rect width="512" height="512" rx="72" fill="#050605"/>'
+    '<g fill="none" stroke="#FF8A3D" stroke-width="26">'
+    '<circle cx="256" cy="256" r="200"/><circle cx="256" cy="256" r="100"/>'
+    '</g><circle cx="256" cy="256" r="32" fill="#FF8A3D"/></svg>'
+)
+
 
 def apply_theme() -> None:
     """Inject the Disco CSS. Call once per run, right after st.set_page_config()."""
@@ -196,3 +241,18 @@ def login_header() -> None:
 def stripes() -> None:
     """Draw the logo's triple-stripe divider."""
     st.markdown(STRIPES, unsafe_allow_html=True)
+
+
+def sidebar_brand() -> None:
+    """Ring mark + DISCO + LISTENING DIVISION for the sidebar top."""
+    st.markdown(
+        f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">'
+        f'{_RING_SVG}'
+        f'<div>'
+        f'<div style="font-family:\'Michroma\',sans-serif;color:{ORANGE};font-size:16px;'
+        f'letter-spacing:0.18em">DISCO</div>'
+        f'<div style="font-size:11px;color:{MUTED};letter-spacing:0.16em;'
+        f'text-transform:uppercase">LISTENING DIVISION</div>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )

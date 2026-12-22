@@ -51,7 +51,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-from theme import apply_theme, login_header
+from theme import apply_theme, login_header, stripes, sidebar_brand, ORANGE, MUTED, RUST, TEXT
 apply_theme()
 
 
@@ -81,7 +81,7 @@ init_app()
 # -----------------------------------------------------------------------------
 # Helper Functions
 # -----------------------------------------------------------------------------
-def process_reel_pipeline(url: str) -> dict:
+def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> dict:
     """
     Run the full pipeline for an Instagram Reel URL.
 
@@ -391,7 +391,7 @@ def process_reel_pipeline(url: str) -> dict:
             if playlist_id:
                 added_to_spotify = add_to_playlist(playlist_id, spotify_uri)
                 if added_to_spotify:
-                    add_to_instagems(spotify_uri)
+                    add_to_instagems(spotify_uri, playlist_id=mirror_playlist_id)
                 else:
                     flagged = 1
                     flag_reason = "Failed to add track to playlist"
@@ -520,7 +520,7 @@ def process_single_track(source_url: str, track_info: dict, reel_info: dict) -> 
         if playlist_id:
             added_to_spotify = add_to_playlist(playlist_id, spotify_uri)
             if added_to_spotify:
-                add_to_instagems(spotify_uri)
+                add_to_instagems(spotify_uri, playlist_id=mirror_playlist_id)
             else:
                 flagged = 1
                 flag_reason = "Failed to add track to playlist"
@@ -687,7 +687,10 @@ def render_track_card(track: dict, show_actions: bool = False, context: str = 'd
                         if playlist_id and track.get("spotify_track_id"):
                             uri = f"spotify:track:{track['spotify_track_id']}"
                             add_to_playlist(playlist_id, uri)
-                            add_to_instagems(uri)
+                            _mirror = USER_MIRROR_PLAYLISTS.get(
+                                st.session_state.get("operator_select", "dp"),
+                                USER_MIRROR_PLAYLISTS["dp"])
+                            add_to_instagems(uri, playlist_id=_mirror)
                             update_track(track['id'],
                                 genre_slug=selected,
                                 genre_confidence="manual",
@@ -770,41 +773,104 @@ def main():
                     st.error("Incorrect password")
         st.stop()  # Stop further execution if not logged in
 
-    st.markdown("""
-        <div class="disco-header">DISCO</div>
-        <div class="disco-sub">Music Curator — Instagram → Spotify</div>
-        <br>
-    """, unsafe_allow_html=True)
-
-    # User selector
-    with st.sidebar:
-        st.header("👤 User")
-        active_user = st.radio("Who's adding?", ["dp", "mb"], horizontal=True)
-        mirror_playlist_id = USER_MIRROR_PLAYLISTS.get(active_user, USER_MIRROR_PLAYLISTS["dp"])
-        st.caption(f"Mirror: {'instaGems' if active_user == 'dp' else 'meggyInstaGems'}")
-        st.markdown("---")
-        st.caption("🎵 ID Chain")
-        st.caption("1. Caption parse")
-        st.caption("2. Whisper transcription")
-        st.caption("3. AcoustID (free) → Shazam")
+    # Compute stats once for sidebar and tabs
+    stats = get_stats()
 
     # Sidebar
     with st.sidebar:
-        st.header("Dashboard")
-        stats = get_stats()
-        st.metric("Total Tracks", stats["total"])
-        st.metric("Added to Spotify", stats["added_to_spotify"])
-        st.metric("Flagged for Review", stats["flagged"])
-        st.metric("Found on Spotify", stats["spotify_found"])
+        sidebar_brand()
+        stripes()
 
+        # Operator
+        active_user = st.radio("OPERATOR", ["dp", "mb"], horizontal=True,
+                               key="operator_select")
+        mirror_playlist_id = USER_MIRROR_PLAYLISTS.get(
+            active_user, USER_MIRROR_PLAYLISTS["dp"])
+
+        # Signal chain
+        st.markdown(
+            f'<div style="margin:16px 0 8px;font-size:11px;text-transform:uppercase;'
+            f'letter-spacing:0.16em;color:{MUTED}">SIGNAL CHAIN</div>'
+            f'<div style="font-size:12px;color:{TEXT};margin:4px 0">'
+            f'<span style="color:{ORANGE};font-family:\'Michroma\',sans-serif">01</span>'
+            f' Caption parse</div>'
+            f'<div style="font-size:12px;color:{TEXT};margin:4px 0">'
+            f'<span style="color:{ORANGE};font-family:\'Michroma\',sans-serif">02</span>'
+            f' Frame vision</div>'
+            f'<div style="font-size:12px;color:{TEXT};margin:4px 0">'
+            f'<span style="color:{ORANGE};font-family:\'Michroma\',sans-serif">03</span>'
+            f' Audio fingerprint</div>'
+            f'<div style="font-size:12px;color:{TEXT};margin:4px 0">'
+            f'<span style="color:{ORANGE};font-family:\'Michroma\',sans-serif">04</span>'
+            f' Shazam fallback</div>',
+            unsafe_allow_html=True,
+        )
+
+        # Logged — compact tiles
+        st.markdown(
+            f'<div style="margin:16px 0 8px;font-size:11px;text-transform:uppercase;'
+            f'letter-spacing:0.16em;color:{MUTED}">LOGGED</div>'
+            f'<div style="display:flex;gap:6px">'
+            f'<div style="flex:1;border:1px solid {RUST};padding:8px 4px;text-align:center">'
+            f'<div style="font-family:\'Michroma\',sans-serif;font-size:20px;'
+            f'color:{ORANGE}">{stats["total"]}</div>'
+            f'<div style="font-size:10px;color:{MUTED};text-transform:uppercase;'
+            f'letter-spacing:0.12em;margin-top:2px">TRACKS</div></div>'
+            f'<div style="flex:1;border:1px solid {RUST};padding:8px 4px;text-align:center">'
+            f'<div style="font-family:\'Michroma\',sans-serif;font-size:20px;'
+            f'color:{ORANGE}">{stats["added_to_spotify"]}</div>'
+            f'<div style="font-size:10px;color:{MUTED};text-transform:uppercase;'
+            f'letter-spacing:0.12em;margin-top:2px">ON SPOTIFY</div></div>'
+            f'<div style="flex:1;border:1px solid {RUST};padding:8px 4px;text-align:center">'
+            f'<div style="font-family:\'Michroma\',sans-serif;font-size:20px;'
+            f'color:#E0A030">{stats["flagged"]}</div>'
+            f'<div style="font-size:10px;color:{MUTED};text-transform:uppercase;'
+            f'letter-spacing:0.12em;margin-top:2px">FLAGGED</div></div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        # By Genre — bar chart
         if stats["by_genre"]:
-            st.subheader("By Genre")
+            max_count = max(stats["by_genre"].values())
+            genre_html = (
+                f'<div style="margin:16px 0 8px;font-size:11px;text-transform:uppercase;'
+                f'letter-spacing:0.16em;color:{MUTED}">BY GENRE</div>'
+            )
             for genre, count in stats["by_genre"].items():
                 display = get_genre_display(genre)
-                st.text(f"{display}: {count}")
+                pct = (count / max_count * 100) if max_count > 0 else 0
+                genre_html += (
+                    f'<div style="display:flex;justify-content:space-between;'
+                    f'font-size:12px;margin:4px 0 2px">'
+                    f'<span style="color:{TEXT}">{display}</span>'
+                    f'<span style="color:{MUTED}">{count}</span></div>'
+                    f'<div style="height:4px;background:{RUST};margin-bottom:6px">'
+                    f'<div style="height:4px;background:{ORANGE};'
+                    f'width:{pct:.0f}%"></div></div>'
+                )
+            st.markdown(genre_html, unsafe_allow_html=True)
+
+        # Mirror label
+        mirror_name = "instaGems" if active_user == "dp" else "meggyInstaGems"
+        st.markdown(
+            f'<div style="margin-top:24px;font-size:12px;color:{MUTED};'
+            f'letter-spacing:0.08em">MIRROR \u00b7 {mirror_name}</div>',
+            unsafe_allow_html=True,
+        )
+
+    # Main header
+    st.markdown(
+        f'<h1 style="font-size:28px;margin:0">INTERCEPT</h1>'
+        f'<p style="color:{MUTED};font-size:15px;margin:4px 0 12px">'
+        f'Paste reel links. Disco finds each track, classifies it and files it to Spotify.</p>'
+        f'<hr style="border:none;border-top:1px solid {RUST};margin:0 0 16px">',
+        unsafe_allow_html=True,
+    )
 
     # Tabs
-    tab1, tab2, tab3 = st.tabs(["➕ Add Track", "📚 Library", "🚩 Flagged"])
+    flagged_n = stats["flagged"]
+    tab1, tab2, tab3 = st.tabs(["INTERCEPT", "LIBRARY", f"FLAGGED \u00b7 {flagged_n}"])
 
     # Tab 1: Add Track
     with tab1:
@@ -817,7 +883,7 @@ def main():
 
             if st.button("PROCESS REEL", type="primary", disabled=not url):
                 if url:
-                    result = process_reel_pipeline(url)
+                    result = process_reel_pipeline(url, mirror_playlist_id=mirror_playlist_id)
                 
                     if result["success"]:
                         if result.get("multi_track"):

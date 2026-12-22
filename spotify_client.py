@@ -196,10 +196,12 @@ def get_or_create_playlist(genre_slug: str) -> Optional[str]:
         return None
 
 
-def add_to_instagems(track_uri: str) -> bool:
-    """Mirror every track to instaGems playlist."""
-    from config import INSTAGEMS_PLAYLIST_ID
-    return add_to_playlist(INSTAGEMS_PLAYLIST_ID, track_uri)
+def add_to_instagems(track_uri: str, playlist_id: str | None = None) -> bool:
+    """Mirror a track to the operator's mirror playlist."""
+    if playlist_id is None:
+        from config import INSTAGEMS_PLAYLIST_ID
+        playlist_id = INSTAGEMS_PLAYLIST_ID
+    return add_to_playlist(playlist_id, track_uri)
 
 
 def add_to_playlist(playlist_id: str, track_uri: str) -> bool:
