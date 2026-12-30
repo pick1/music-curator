@@ -292,7 +292,6 @@ def validate_config() -> list[str]:
     """Return list of missing required environment variables."""
     missing = []
     required_vars = [
-        ("AUDD_API_KEY", AUDD_API_KEY),
         ("SPOTIFY_CLIENT_ID", SPOTIFY_CLIENT_ID),
         ("SPOTIFY_CLIENT_SECRET", SPOTIFY_CLIENT_SECRET),
         ("OPENROUTER_API_KEY", os.getenv("OPENROUTER_API_KEY")),
