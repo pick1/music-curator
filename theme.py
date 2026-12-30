@@ -215,6 +215,11 @@ div[data-baseweb="input"]:focus-within, div[data-baseweb="textarea"]:focus-withi
 .info-box {{ border: 1px solid var(--disco-orange-dim) !important; border-left-width: 3px !important; }}
 .warning-box {{ border: 1px solid #E0A030 !important; border-left-width: 3px !important; }}
 .error-box {{ border: 1px solid #E5484D !important; border-left-width: 3px !important; }}
+
+/* Signal Lock reticle: outer ring pulses while a reel is processing */
+.disco-ring-pulse {{ transform-box: fill-box; transform-origin: center; animation: disco-pulse 1.2s ease-in-out infinite alternate; }}
+@keyframes disco-pulse {{ from {{ transform: scale(1.18); opacity: 0.4; }} to {{ transform: scale(1); opacity: 1; }} }}
+@media (prefers-reduced-motion: reduce) {{ .disco-ring-pulse {{ animation: none; }} }}
 </style>
 """
 

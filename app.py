@@ -7,6 +7,7 @@ Three tabs:
 3. Flagged: Review tracks needing manual intervention
 """
 
+import html
 import re
 import streamlit as st
 import time
@@ -124,7 +125,228 @@ def _render_pipeline_result(data: dict) -> None:
         st.json(data)
 
 
-def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> dict:
+def _fmt_date(value) -> str:
+    """'2026-12-14T06:01:20.163Z' -> 'Dec 14'. Python 3.10's fromisoformat rejects a trailing Z."""
+    if not value:
+        return ""
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%b %d")
+    except ValueError:
+        return ""
+
+
+def _esc(value) -> str:
+    return html.escape(str(value)) if value is not None else ""
+
+
+def _plain_error(err: str) -> str:
+    """Map a raw pipeline error to one sentence a person can act on."""
+    e = (err or "").lower()
+    if "eof when reading" in e or ("spotify" in e and ("token" in e or "auth" in e or "401" in e)):
+        return "Spotify sign-in needs renewing on floorBoard."
+    if "could not identify" in e or "no tracks identified" in e:
+        return "No track found: the caption doesn't name it and the audio matched nothing in AcoustID or Shazam."
+    if "429" in e or "quota" in e or "rate limit" in e or "too many requests" in e:
+        return "A recognition service is rate-limited right now. Try again later."
+    if "timed out" in e or "timeout" in e or "connectionerror" in e or "max retries" in e:
+        return "A network request timed out. Try again in a minute."
+    if "private" in e or "login" in e or "unavailable" in e or "not available" in e or "downloaderror" in e:
+        return "Instagram wouldn't hand over this reel. It may be private or deleted, or the browser cookies need refreshing."
+    return "Something went wrong while processing this reel."
+
+
+_STEPS = ["EXTRACT", "IDENTIFY", "SPOTIFY", "CLASSIFY", "ROUTE"]
+_METHODS = [("caption", "Caption parse"), ("vision", "Frame vision"),
+            ("acoustid", "Audio fingerprint"), ("shazam", "Shazam fallback")]
+_METHOD_LABEL = {
+    "caption": "Caption text", "vision": "On-screen text in the video",
+    "acoustid": "Audio fingerprint", "shazam": "Shazam match",
+    "whisper": "Spoken in the video", "manual": "Set by hand",
+}
+
+
+def _method_key(id_method) -> str:
+    m = (id_method or "").lower()
+    if m.startswith("caption") or m.startswith("multi_track_caption"):
+        return "caption"
+    if "whisper" in m or "transcript" in m:
+        return "whisper"
+    return m
+
+
+class SignalLock:
+    """The SIGNAL LOCK panel: one placeholder, re-drawn at each step boundary."""
+
+    def __init__(self, placeholder, reel_i: int = 1, reel_n: int = 1):
+        self.ph = placeholder
+        self.reel_i, self.reel_n = reel_i, reel_n
+        self.state = "idle"        # idle | running | done | failed | logged
+        self.step = -1
+        self.note = ""
+        self.method = None
+        self.render()
+
+    def set(self, step: int, note: str = "") -> None:
+        self.state, self.step, self.note = "running", step, note
+        self.render()
+
+    def status(self, step: int, note: str):
+        """Drop-in for `with st.status(...) as status:` blocks."""
+        return _LockStep(self, step, note)
+
+    def finish(self, state: str, id_method=None) -> None:
+        self.state = state
+        if id_method:
+            self.method = _method_key(id_method)
+        self.render()
+
+    def _status_line(self) -> str:
+        prefix = f"Reel {self.reel_i} of {self.reel_n} · " if self.reel_n > 1 else ""
+        if self.state == "idle":
+            return "Standing by."
+        if self.state == "running":
+            return f"{prefix}Step {self.step + 1} of 5 · {_esc(self.note)}…"
+        if self.state == "done":
+            return f"{prefix}Signal acquired in 5 of 5 steps."
+        if self.state == "logged":
+            return f"{prefix}Already in the library."
+        return f"{prefix}Signal lost at step {self.step + 1}: {_STEPS[max(self.step, 0)].lower()}."
+
+    def render(self) -> None:
+        running = self.state == "running"
+        segs = ""
+        for i, label in enumerate(_STEPS):
+            if self.state in ("done", "logged") or i < self.step:
+                bar = ORANGE
+            elif i == self.step and running:
+                bar = "#8A4C23"
+            elif i == self.step and self.state == "failed":
+                bar = "#E5484D"
+            else:
+                bar = RUST
+            txt = MUTED if bar == RUST else TEXT
+            segs += (f'<div><div style="height:6px;background:{bar}"></div>'
+                     f'<div style="margin-top:8px;font-size:11px;letter-spacing:0.12em;color:{txt}">{label}</div></div>')
+
+        keys = [k for k, _ in _METHODS]
+        matched = keys.index(self.method) if self.method in keys else None
+        rows = ""
+        for i, (key, name) in enumerate(_METHODS):
+            color = MUTED
+            if self.state == "idle" or (running and self.step < 1):
+                result = "Standing by"
+            elif running and self.step == 1:
+                result = "Listening…"
+            elif self.state == "failed" and matched is None:
+                result = "No match" if self.step >= 1 else "Standing by"
+            elif matched is None:
+                result = "—"
+            elif i < matched:
+                result = "No match"
+            elif i == matched:
+                result, color = "Locked", ORANGE
+            else:
+                result = "Not needed"
+            rows += (f'<div style="display:flex;justify-content:space-between;gap:12px;font-size:14px;margin:6px 0">'
+                     f'<span style="color:{TEXT}">{name}</span><span style="color:{color}">{result}</span></div>')
+
+        ring = "disco-ring-pulse" if running else ""
+        self.ph.markdown(
+            f'<div style="background:#0E0B07;border:1px solid {RUST};padding:20px 22px;margin-bottom:16px">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;gap:16px">'
+            f'<div><div style="font-family:\'Michroma\',sans-serif;font-size:14px;letter-spacing:0.2em;color:{ORANGE}">SIGNAL LOCK</div>'
+            f'<div style="margin-top:6px;font-size:15px;color:{TEXT}">{self._status_line()}</div></div>'
+            f'<svg width="56" height="56" viewBox="0 0 120 120" aria-hidden="true">'
+            f'<g fill="none" stroke="{RUST}" stroke-width="2"><line x1="60" y1="4" x2="60" y2="116"/><line x1="4" y1="60" x2="116" y2="60"/></g>'
+            f'<g fill="none" stroke="{ORANGE}" stroke-width="5"><circle class="{ring}" cx="60" cy="60" r="48"/><circle cx="60" cy="60" r="24"/></g>'
+            f'<circle cx="60" cy="60" r="7" fill="{ORANGE}"/></svg></div>'
+            f'<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:18px">{segs}</div>'
+            f'<div style="border-top:1px solid {RUST};margin-top:16px;padding-top:10px">{rows}</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+
+class _LockStep:
+    def __init__(self, lock: "SignalLock", step: int, note: str):
+        self.lock, self.step, self.note = lock, step, note
+
+    def __enter__(self):
+        self.lock.set(self.step, self.note)
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def update(self, label=None, state=None, **_):
+        if label:
+            self.lock.note = label.rstrip(".…")
+        self.lock.render()
+
+
+def _card(border: str, label: str, label_color: str, title=None, artist=None, rows=(), button=None) -> None:
+    head = (f'<div style="font-size:12px;font-weight:600;letter-spacing:0.24em;color:{label_color}">{_esc(label)}</div>')
+    body = ""
+    if title:
+        body += (f'<div style="margin-top:12px;font-family:\'Michroma\',sans-serif;font-size:22px;'
+                 f'letter-spacing:0.06em;line-height:1.35;color:{TEXT}">{_esc(title)}</div>')
+    if artist:
+        body += f'<div style="margin-top:4px;font-size:17px;color:{MUTED}">{_esc(artist)}</div>'
+    if rows:
+        body += '<div style="display:grid;grid-template-columns:130px 1fr;gap:8px 16px;font-size:14px;margin-top:14px">'
+        for k, v in rows:
+            body += f'<div style="color:{MUTED}">{_esc(k)}</div><div style="color:{TEXT}">{_esc(v)}</div>'
+        body += "</div>"
+    if button:
+        text, href = button
+        body += (f'<a href="{_esc(href)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;'
+                 f'min-height:44px;margin-top:16px;padding:0 22px;background:{ORANGE};color:#050605;'
+                 f'text-decoration:none;font-weight:600;letter-spacing:0.16em;font-size:14px">{_esc(text)}</a>')
+    st.markdown(f'<div style="border:1px solid {border};padding:20px 22px;margin:12px 0 4px">{head}{body}</div>',
+                unsafe_allow_html=True)
+
+
+def _spotify_button(track_id):
+    return ("LISTEN ON SPOTIFY", f"https://open.spotify.com/track/{track_id}") if track_id else None
+
+
+def render_result_card(data: dict, mirror_name: str) -> None:
+    genre = data.get("genre_display") or get_genre_display(data.get("genre_slug", ""))
+    conf = data.get("genre_confidence") or "unknown"
+    if data.get("flagged"):
+        border, label, color = "#E0A030", "SIGNAL ACQUIRED · HELD FOR REVIEW", "#E0A030"
+        routed = f"Held for review: {data.get('flag_reason') or 'needs a look'}"
+    elif data.get("added_to_spotify"):
+        border, label, color = ORANGE, "SIGNAL ACQUIRED · ROUTED", ORANGE
+        routed = f"{genre} playlist, mirrored to {mirror_name}"
+    else:
+        border, label, color = RUST, "SIGNAL ACQUIRED · NOT ROUTED", MUTED
+        routed = "Not added to Spotify"
+    method = _METHOD_LABEL.get(_method_key(data.get("id_method")), data.get("id_method") or "Unknown")
+    _card(border, label, color, data.get("track") or "Unknown track", data.get("artist"),
+          [("Identified by", method), ("Genre", f"{genre} · {conf} confidence"), ("Routed to", routed)],
+          _spotify_button(data.get("spotify_track_id")))
+    with st.expander("RAW RECORD"):
+        st.json(data)
+
+
+def render_logged_card(existing: dict, artist=None, track=None) -> None:
+    existing = existing or {}
+    genre = get_genre_display(existing.get("genre_slug", "")) if existing.get("genre_slug") else "Unknown"
+    rows = [("Logged", _fmt_date(existing.get("captured_at")) or "Earlier"), ("Genre", genre)]
+    _card("#E0A030", "ALREADY LOGGED", "#E0A030", existing.get("track") or track, existing.get("artist") or artist,
+          rows, _spotify_button(existing.get("spotify_track_id")))
+
+
+def render_failure_card(error: str, details=None) -> None:
+    _card("#E5484D", "SIGNAL LOST", "#E5484D", rows=[("What happened", _plain_error(error))])
+    with st.expander("DETAILS"):
+        st.code(error or "Unknown error", language=None)
+        if details:
+            st.json(details)
+
+
+def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None, lock: "SignalLock | None" = None) -> dict:
     """
     Run the full pipeline for an Instagram Reel URL.
 
@@ -133,9 +355,11 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
     - data: dict with track info and processing results
     - error: str (if success=False)
     """
+    if lock is None:
+        lock = SignalLock(st.empty())
     try:
         # Step 1: Extract reel info + download audio for fingerprinting
-        with st.status("Extracting reel info...", expanded=True) as status:
+        with lock.status(0, "Extracting reel info") as status:
             info = extract_reel_info(url)
             import tempfile, os
             tmpdir = tempfile.mkdtemp()
@@ -166,7 +390,7 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
             status.update(label="Extracting reel info...", state="complete")
 
         # Step 2: Identify track (check for multi-track)
-        with st.status("Identifying track...", expanded=True) as status:
+        with lock.status(1, "Identifying track") as status:
             from identifier import identify_parallel, identify_tracks_from_caption
             
             # First check caption for multiple tracks (fast, no media needed)
@@ -320,7 +544,8 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
                             }
                         })
                         continue
-                    result = process_single_track(url, track_info, info)
+                    result = process_single_track(url, track_info, info, mirror_playlist_id=mirror_playlist_id,
+                                                  lock=lock, note=f"Track {len(results) + 1} of {len(merged_tracks)}")
                     results.append(result)
                 
                 # Cleanup temp files
@@ -343,7 +568,7 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
 
         if not artist or not track:
             # Vision fallback — try reading album art / text overlay from video frames
-            with st.status("Caption/audio failed — trying vision fallback...", expanded=True) as status:
+            with lock.status(1, "Caption and audio missed, reading video frames") as status:
                 try:
                     video_path = download_reel_video(url, tmpdir)
                     vision_tracks = identify_tracks_from_video(video_path)
@@ -381,12 +606,11 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
         # Dupe check
         existing = track_already_exists(artist, track)
         if existing:
-            st.warning(f"⚠️ Already in library: **{track}** by {artist}")
-            st.caption(f"Added {existing.get('captured_at', '')[:10]} · Playlist: {existing.get('genre_slug', 'unknown')}")
-            return {"success": False, "duplicate": True, "existing": existing}
+            return {"success": False, "duplicate": True, "existing": existing,
+                    "data": {"artist": artist, "track": track, "id_method": id_method}}
 
         # Step 3: Search Spotify
-        with st.status("Searching Spotify...", expanded=True) as status:
+        with lock.status(2, "Searching Spotify") as status:
             spotify_track = search_track(artist, track)
             spotify_found = spotify_track is not None
             spotify_track_id = spotify_track["id"] if spotify_track else None
@@ -401,7 +625,7 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
             spotify_genres = get_artist_genres(artist_id)
 
         # Step 5: Classify genre
-        with st.status("Classifying genre...", expanded=True) as status:
+        with lock.status(3, "Classifying genre") as status:
             caption = info.get("description", "") + "\n" + info.get("title", "")
             genre_result = classify_genre(
                 artist=artist,
@@ -417,6 +641,7 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
             status.update(label="Classifying genre...", state="complete")
 
         # Step 6: Route to Spotify (unless flagged for review)
+        lock.set(4, "Routing to playlists")
         playlist_id = None
         added_to_spotify = 0
         flagged = 0
@@ -506,7 +731,9 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> di
         }
 
 
-def process_single_track(source_url: str, track_info: dict, reel_info: dict) -> dict:
+def process_single_track(source_url: str, track_info: dict, reel_info: dict,
+                         mirror_playlist_id: str | None = None, lock: "SignalLock | None" = None,
+                         note: str = "") -> dict:
     """
     Run Spotify search -> genre classification -> DB insert for one identified track.
     Returns result dict (same shape as single-track pipeline result).
@@ -515,14 +742,17 @@ def process_single_track(source_url: str, track_info: dict, reel_info: dict) -> 
     track = track_info.get("track")
     album = track_info.get("album")
     id_method = track_info.get("id_method", "vision")
+    if lock is None:
+        lock = SignalLock(st.empty())
+    prefix = f"{note} · " if note else ""
 
     # Step 1: Search Spotify
-    with st.status(f"Searching Spotify: {artist} - {track}...", expanded=True) as status:
+    with lock.status(2, f"{prefix}Searching Spotify for {artist} — {track}") as status:
         spotify_track = search_track(artist, track)
         spotify_found = spotify_track is not None
         spotify_track_id = spotify_track["id"] if spotify_track else None
         spotify_uri = spotify_track["uri"] if spotify_track else None
-        status.update(label=f"Searching Spotify: {artist} - {track}...", state="complete")
+        status.update(state="complete")
 
     # Step 2: Get artist genres if track found
     spotify_genres = []
@@ -531,7 +761,7 @@ def process_single_track(source_url: str, track_info: dict, reel_info: dict) -> 
         spotify_genres = get_artist_genres(artist_id)
 
     # Step 3: Classify genre
-    with st.status(f"Classifying genre: {artist} - {track}...", expanded=True) as status:
+    with lock.status(3, f"{prefix}Classifying genre") as status:
         caption = reel_info.get("description", "") + "\n" + reel_info.get("title", "")
         genre_result = classify_genre(
             artist=artist,
@@ -544,7 +774,7 @@ def process_single_track(source_url: str, track_info: dict, reel_info: dict) -> 
         genre_source = genre_result["genre_source"]
         genre_confidence = genre_result["genre_confidence"]
         reasoning = genre_result.get("reasoning", "")
-        status.update(label=f"Classifying genre: {artist} - {track}...", state="complete")
+        status.update(state="complete")
 
     # Step 4: Route to Spotify (unless flagged for review)
     playlist_id = None
@@ -554,6 +784,7 @@ def process_single_track(source_url: str, track_info: dict, reel_info: dict) -> 
 
     # For multi-track reels, add all tracks to instaGems regardless of genre
     # Only flag if not found on Spotify
+    lock.set(4, f"{prefix}Routing to playlists")
     if not spotify_found:
         flagged = 1
         flag_reason = "Track not found on Spotify"
@@ -942,7 +1173,7 @@ def main():
                 for line in lines:
                     reel_id = _parse_reel_id(line)
                     if reel_id is None:
-                        truncated = line[:50] + ("..." if len(line) > 50 else "")
+                        truncated = _esc(line[:50] + ("..." if len(line) > 50 else ""))
                         validation_html += (
                             f'<div style="font-size:12px;margin:4px 0">'
                             f'<span style="color:#E5484D;font-weight:600">NOT A REEL</span> '
@@ -952,14 +1183,9 @@ def main():
                     else:
                         existing = _lookup_by_reel_id(reel_id)
                         if existing:
-                            artist = existing.get("artist", "Unknown")
-                            track_name = existing.get("track", "Unknown")
-                            captured = existing.get("captured_at", "")
-                            try:
-                                dt = datetime.fromisoformat(captured)
-                                date_str = dt.strftime("%b %d")
-                            except (ValueError, TypeError):
-                                date_str = ""
+                            artist = _esc(existing.get("artist") or "Unknown")
+                            track_name = _esc(existing.get("track") or "Unknown")
+                            date_str = _fmt_date(existing.get("captured_at"))
                             validation_html += (
                                 f'<div style="font-size:12px;margin:4px 0">'
                                 f'<span style="color:#E0A030;font-weight:600">LOGGED</span> '
@@ -998,15 +1224,11 @@ def main():
                 recent = get_recent(5)
                 recent_html = ""
                 for i, t in enumerate(recent):
-                    artist = t.get("artist", "Unknown")
-                    track_name = t.get("track", "Unknown")
-                    genre_disp = get_genre_display(t.get("genre_slug", ""))
-                    captured = t.get("captured_at", "")
-                    try:
-                        dt = datetime.fromisoformat(captured)
-                        date_str = dt.strftime("%b %d")
-                    except (ValueError, TypeError):
-                        date_str = ""
+                    artist = _esc(t.get("artist") or "Unknown")
+                    track_name = _esc(t.get("track") or "Unknown")
+                    genre_disp = _esc(get_genre_display(t.get("genre_slug", "")))
+                    date_str = _fmt_date(t.get("captured_at"))
+                    date_part = (" \u00b7 " + date_str) if date_str else ""
                     sep = f'border-top:1px solid {RUST};' if i > 0 else ''
                     recent_html += (
                         f'<div style="{sep}padding:6px 0;display:flex;'
@@ -1015,7 +1237,7 @@ def main():
                         f'{artist} \u2014 {track_name}</span>'
                         f'<span style="font-size:12px;color:{MUTED};white-space:nowrap;'
                         f'margin-left:8px">'
-                        f'{genre_disp} \u00b7 {date_str}</span></div>'
+                        f'{genre_disp}{date_part}</span></div>'
                     )
                 if recent_html:
                     st.markdown(recent_html, unsafe_allow_html=True)
@@ -1025,70 +1247,44 @@ def main():
                         unsafe_allow_html=True,
                     )
 
-        # --- RIGHT: results (Part C will implement SIGNAL LOCK) ---
+        # --- RIGHT: SIGNAL LOCK + result cards ---
         with right_col:
-            if process_clicked and ready_urls:
-                for url_i, url in enumerate(ready_urls):
-                    if len(ready_urls) > 1:
-                        st.caption(f"Reel {url_i + 1} of {len(ready_urls)}")
-                    result = process_reel_pipeline(url, mirror_playlist_id=mirror_playlist_id)
-
-                    if result["success"]:
-                        if result.get("multi_track"):
-                            st.markdown(
-                                f"<div class='info-box'>"
-                                f"<strong>Multi-track Reel</strong><br>"
-                                f"Found {len(result['results'])} tracks</div>",
-                                unsafe_allow_html=True,
-                            )
-                            for j, track_result in enumerate(result["results"]):
-                                with st.expander(
-                                    f"Track {j+1}: {track_result['data']['track']}"
-                                    f" by {track_result['data']['artist']}",
-                                    expanded=True,
-                                ):
-                                    _render_pipeline_result(track_result["data"])
-                        else:
-                            data = result["data"]
-                            if data["flagged"]:
-                                st.markdown(
-                                    f"<div class='warning-box'>"
-                                    f"<strong>Flagged for Review</strong><br>"
-                                    f"Reason: {data['flag_reason']}</div>",
-                                    unsafe_allow_html=True,
-                                )
-                            elif data["added_to_spotify"]:
-                                st.markdown(
-                                    f"<div class='success-box'>"
-                                    f"<strong>Added to Spotify</strong><br>"
-                                    f"Genre: {data['genre_display']} "
-                                    f"({data['genre_confidence']})</div>",
-                                    unsafe_allow_html=True,
-                                )
-                            else:
-                                st.caption("Track processed but not added to Spotify")
-                            with st.expander("RAW RECORD"):
-                                st.json(data)
-
-                    elif result.get("duplicate"):
-                        pass
-                    elif result.get("audd_quota_exhausted"):
-                        st.error("AudD quota exhausted")
-                        st.caption(
-                            "AcoustID (free) is still active but has a smaller catalog. "
-                            "To restore full fingerprinting, renew your AudD plan at audd.io."
-                        )
-                    else:
-                        st.error(f"Processing failed: {result.get('error', 'Unknown error')}")
-                        if result.get("partial_data"):
-                            with st.expander("RAW RECORD"):
-                                st.json(result["partial_data"])
+            lock_slot = st.empty()
+            if not (process_clicked and ready_urls):
+                SignalLock(lock_slot)
             else:
-                st.markdown(
-                    f'<div style="font-size:13px;color:{MUTED};padding:16px">'
-                    f'Standing by.</div>',
-                    unsafe_allow_html=True,
-                )
+                n = len(ready_urls)
+                for url_i, url in enumerate(ready_urls):
+                    lock = SignalLock(lock_slot, url_i + 1, n)
+                    result = process_reel_pipeline(url, mirror_playlist_id=mirror_playlist_id, lock=lock)
+
+                    if result.get("success") and result.get("multi_track"):
+                        tracks = result.get("results", [])
+                        lock.finish("done", "caption")
+                        st.markdown(
+                            f'<div style="margin-top:12px;font-size:12px;font-weight:600;letter-spacing:0.24em;'
+                            f'color:{ORANGE}">MULTI-TRACK REEL · {len(tracks)} TRACKS</div>',
+                            unsafe_allow_html=True,
+                        )
+                        for track_result in tracks:
+                            if track_result.get("duplicate"):
+                                d = track_result.get("data", {})
+                                render_logged_card(track_result.get("existing"), d.get("artist"), d.get("track"))
+                            elif track_result.get("success"):
+                                render_result_card(track_result["data"], mirror_name)
+                            else:
+                                render_failure_card(track_result.get("error", "Unknown error"))
+                    elif result.get("success"):
+                        data = result["data"]
+                        lock.finish("done", data.get("id_method"))
+                        render_result_card(data, mirror_name)
+                    elif result.get("duplicate"):
+                        lock.finish("logged", (result.get("data") or {}).get("id_method"))
+                        d = result.get("data") or {}
+                        render_logged_card(result.get("existing"), d.get("artist"), d.get("track"))
+                    else:
+                        lock.finish("failed")
+                        render_failure_card(result.get("error", "Unknown error"), result.get("partial_data"))
 
     # Tab 2: Library
     with tab2:
