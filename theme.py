@@ -174,6 +174,13 @@ div[data-baseweb="input"]:focus-within, div[data-baseweb="textarea"]:focus-withi
   gap: 0 !important;
 }}
 
+/* Bordered containers (st.container(border=True)) */
+[data-testid="stVerticalBlockBorderWrapper"] {{
+  background: var(--disco-panel) !important;
+  border-color: var(--disco-rust) !important;
+  border-radius: 0 !important;
+}}
+
 /* Expanders, alerts, JSON, tables */
 [data-testid="stExpander"] details {{
   background: var(--disco-panel);

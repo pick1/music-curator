@@ -7,6 +7,7 @@ Three tabs:
 3. Flagged: Review tracks needing manual intervention
 """
 
+import re
 import streamlit as st
 import time
 from datetime import datetime
@@ -81,6 +82,48 @@ init_app()
 # -----------------------------------------------------------------------------
 # Helper Functions
 # -----------------------------------------------------------------------------
+_REEL_RE = re.compile(
+    r'^https?://(www\.)?instagram\.com/(reel|reels|p)/([A-Za-z0-9_-]+)'
+)
+
+
+def _parse_reel_id(line: str) -> str | None:
+    m = _REEL_RE.match(line.strip())
+    return m.group(3) if m else None
+
+
+def _lookup_by_reel_id(reel_id: str) -> dict | None:
+    from db import get_conn
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM tracks WHERE source_url LIKE ?",
+            (f"%/{reel_id}%",)
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def _render_pipeline_result(data: dict) -> None:
+    """Compact result display for one track (used in multi-track expanders)."""
+    st.markdown(f"**{data.get('track', 'Unknown')}**")
+    st.markdown(f"*by {data.get('artist', 'Unknown')}*")
+    if data.get("album"):
+        st.caption(f"Album: {data['album']}")
+    genre_display = data.get("genre_display") or get_genre_display(data.get("genre_slug", ""))
+    confidence = data.get("genre_confidence", "unknown")
+    conf_color = {"high": ORANGE, "low": "#E0A030", "manual": "#E5484D"}.get(confidence, MUTED)
+    st.markdown(
+        f"<span style='background-color:{conf_color}20;color:{conf_color};"
+        f"padding:0.2rem 0.5rem;font-size:0.8rem'>"
+        f"{genre_display} ({confidence})</span>",
+        unsafe_allow_html=True,
+    )
+    with st.expander("RAW RECORD"):
+        st.json(data)
+
+
 def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None) -> dict:
     """
     Run the full pipeline for an Instagram Reel URL.
@@ -872,120 +915,180 @@ def main():
     flagged_n = stats["flagged"]
     tab1, tab2, tab3 = st.tabs(["INTERCEPT", "LIBRARY", f"FLAGGED \u00b7 {flagged_n}"])
 
-    # Tab 1: Add Track
+    # Tab 1: Intercept
     with tab1:
-            st.caption("INTERCEPT · CLASSIFY · ROUTE")
-            url = st.text_input(
-                "Paste Instagram Reel URL",
-                placeholder="https://www.instagram.com/reel/XXXXXXX/",
-                help="Paste a direct link to an Instagram Reel containing music"
-            )
+        left_col, right_col = st.columns(2, gap="large")
 
-            if st.button("PROCESS REEL", type="primary", disabled=not url):
-                if url:
+        # --- LEFT: INCOMING panel ---
+        with left_col:
+            with st.container(border=True):
+                st.markdown(
+                    f'<div style="font-family:\'Michroma\',sans-serif;font-size:14px;'
+                    f'color:{ORANGE};letter-spacing:0.16em;text-transform:uppercase;'
+                    f'margin-bottom:8px">INCOMING</div>',
+                    unsafe_allow_html=True,
+                )
+
+                urls_text = st.text_area(
+                    "Reel links, one per line",
+                    height=120,
+                    key="incoming_urls",
+                )
+
+                lines = [l.strip() for l in urls_text.split("\n") if l.strip()] if urls_text else []
+                ready_urls = []
+                validation_html = ""
+
+                for line in lines:
+                    reel_id = _parse_reel_id(line)
+                    if reel_id is None:
+                        truncated = line[:50] + ("..." if len(line) > 50 else "")
+                        validation_html += (
+                            f'<div style="font-size:12px;margin:4px 0">'
+                            f'<span style="color:#E5484D;font-weight:600">NOT A REEL</span> '
+                            f'<span style="color:{MUTED}">{truncated}'
+                            f' — paste a link to a reel or post</span></div>'
+                        )
+                    else:
+                        existing = _lookup_by_reel_id(reel_id)
+                        if existing:
+                            artist = existing.get("artist", "Unknown")
+                            track_name = existing.get("track", "Unknown")
+                            captured = existing.get("captured_at", "")
+                            try:
+                                dt = datetime.fromisoformat(captured)
+                                date_str = dt.strftime("%b %d")
+                            except (ValueError, TypeError):
+                                date_str = ""
+                            validation_html += (
+                                f'<div style="font-size:12px;margin:4px 0">'
+                                f'<span style="color:#E0A030;font-weight:600">LOGGED</span> '
+                                f'<span style="color:{MUTED}">Already in the library: '
+                                f'{artist} \u2014 {track_name}'
+                                f'{", logged " + date_str if date_str else ""}</span></div>'
+                            )
+                        else:
+                            ready_urls.append(line)
+                            validation_html += (
+                                f'<div style="font-size:12px;margin:4px 0">'
+                                f'<span style="color:{ORANGE};font-weight:600">READY</span> '
+                                f'<span style="color:{TEXT}">{reel_id}</span></div>'
+                            )
+
+                if validation_html:
+                    st.markdown(validation_html, unsafe_allow_html=True)
+
+                n_ready = len(ready_urls)
+                btn_label = (
+                    f"INTERCEPT {n_ready} SIGNAL{'S' if n_ready != 1 else ''}"
+                    if n_ready > 0 else "INTERCEPT 0 SIGNALS"
+                )
+                process_clicked = st.button(
+                    btn_label, type="primary",
+                    disabled=(n_ready == 0),
+                )
+
+                # Recent intercepts
+                st.markdown(
+                    f'<div style="margin-top:20px;font-size:11px;text-transform:uppercase;'
+                    f'letter-spacing:0.16em;color:{MUTED};margin-bottom:8px">'
+                    f'RECENT INTERCEPTS</div>',
+                    unsafe_allow_html=True,
+                )
+                recent = get_recent(5)
+                recent_html = ""
+                for i, t in enumerate(recent):
+                    artist = t.get("artist", "Unknown")
+                    track_name = t.get("track", "Unknown")
+                    genre_disp = get_genre_display(t.get("genre_slug", ""))
+                    captured = t.get("captured_at", "")
+                    try:
+                        dt = datetime.fromisoformat(captured)
+                        date_str = dt.strftime("%b %d")
+                    except (ValueError, TypeError):
+                        date_str = ""
+                    sep = f'border-top:1px solid {RUST};' if i > 0 else ''
+                    recent_html += (
+                        f'<div style="{sep}padding:6px 0;display:flex;'
+                        f'justify-content:space-between;align-items:center">'
+                        f'<span style="font-size:13px;color:{TEXT}">'
+                        f'{artist} \u2014 {track_name}</span>'
+                        f'<span style="font-size:12px;color:{MUTED};white-space:nowrap;'
+                        f'margin-left:8px">'
+                        f'{genre_disp} \u00b7 {date_str}</span></div>'
+                    )
+                if recent_html:
+                    st.markdown(recent_html, unsafe_allow_html=True)
+                else:
+                    st.markdown(
+                        f'<div style="font-size:12px;color:{MUTED}">No tracks yet.</div>',
+                        unsafe_allow_html=True,
+                    )
+
+        # --- RIGHT: results (Part C will implement SIGNAL LOCK) ---
+        with right_col:
+            if process_clicked and ready_urls:
+                for url_i, url in enumerate(ready_urls):
+                    if len(ready_urls) > 1:
+                        st.caption(f"Reel {url_i + 1} of {len(ready_urls)}")
                     result = process_reel_pipeline(url, mirror_playlist_id=mirror_playlist_id)
-                
+
                     if result["success"]:
                         if result.get("multi_track"):
-                            st.success(f"✅ Multi-track reel processed successfully! Found {len(result['results'])} tracks")
-                        
-                            # Show summary card
                             st.markdown(
                                 f"<div class='info-box'>"
-                                f"<strong>Multi-track Reel Results</strong><br>"
-                                f"Found {len(result['results'])} tracks in this Reel"
-                                f"</div>",
-                                unsafe_allow_html=True
+                                f"<strong>Multi-track Reel</strong><br>"
+                                f"Found {len(result['results'])} tracks</div>",
+                                unsafe_allow_html=True,
                             )
-                        
-                            # Show each track result as a mini card
-                            for i, track_result in enumerate(result["results"]):
-                                with st.expander(f"Track {i+1}: {track_result['data']['track']} by {track_result['data']['artist']}", expanded=True):
-                                    # Track info
-                                    col1, col2 = st.columns([3, 1])
-                                    with col1:
-                                        st.markdown(f"**{track_result['data']['track']}**")
-                                        st.markdown(f"*by {track_result['data']['artist']}*")
-                                        if track_result['data'].get('album'):
-                                            st.caption(f"Album: {track_result['data']['album']}")
-                                    
-                                        # Genre badge
-                                        genre_display = track_result['data'].get('genre_display') or get_genre_display(track_result['data'].get('genre_slug', ''))
-                                        confidence = track_result['data'].get('genre_confidence', 'unknown')
-                                        confidence_color = {
-                                            'high': '#FF8A3D',
-                                            'low': '#E0A030',
-                                            'manual': '#ff4444',
-                                        }.get(confidence, '#888888')
-                                        st.markdown(
-                                            f"<span style='background-color: {confidence_color}20; "
-                                            f"color: {confidence_color}; padding: 0.2rem 0.5rem; "
-                                            f"border-radius: 0.3rem; font-size: 0.8rem;'>"
-                                            f"{genre_display} ({confidence})</span>",
-                                            unsafe_allow_html=True,
-                                        )
-                                    
-                                        if track_result['data'].get('reasoning'):
-                                            with st.expander("See classification reasoning"):
-                                                st.write(track_result['data']['reasoning'])
-                                
-                                    with col2:
-                                        if track_result['data'].get('spotify_found'):
-                                            st.success("✓ Spotify")
-                                        else:
-                                            st.error("✗ Not on Spotify")
-                                    
-                                        if track_result['data'].get('added_to_spotify'):
-                                            st.success("✓ Added")
-                                        elif track_result['data'].get('flagged'):
-                                            st.warning("⚠ Flagged")
-                                        else:
-                                            st.info("○ Pending")
-                                    
-                                        if track_result['data'].get('playlist_id'):
-                                            st.caption(f"Playlist: {track_result['data'].get('genre_slug', '')}")
-                                
-                                    # Detailed info
-                                    with st.expander("View technical details"):
-                                        st.json(track_result['data'])
+                            for j, track_result in enumerate(result["results"]):
+                                with st.expander(
+                                    f"Track {j+1}: {track_result['data']['track']}"
+                                    f" by {track_result['data']['artist']}",
+                                    expanded=True,
+                                ):
+                                    _render_pipeline_result(track_result["data"])
                         else:
-                            # Single track result (original logic)
                             data = result["data"]
-                            st.success("✅ Track processed successfully!")
-                        
-                            # Result card
                             if data["flagged"]:
                                 st.markdown(
                                     f"<div class='warning-box'>"
                                     f"<strong>Flagged for Review</strong><br>"
                                     f"Reason: {data['flag_reason']}</div>",
-                                    unsafe_allow_html=True
+                                    unsafe_allow_html=True,
                                 )
                             elif data["added_to_spotify"]:
                                 st.markdown(
                                     f"<div class='success-box'>"
-                                    f"<strong>Added to Spotify!</strong><br>"
+                                    f"<strong>Added to Spotify</strong><br>"
                                     f"Genre: {data['genre_display']} "
-                                    f"(confidence: {data['genre_confidence']})</div>",
-                                    unsafe_allow_html=True
+                                    f"({data['genre_confidence']})</div>",
+                                    unsafe_allow_html=True,
                                 )
                             else:
-                                st.info("Track processed but not added to Spotify")
-
-                            # Detailed info
-                            with st.expander("View details"):
+                                st.caption("Track processed but not added to Spotify")
+                            with st.expander("RAW RECORD"):
                                 st.json(data)
-                
+
                     elif result.get("duplicate"):
-                        pass  # already shown above in pipeline
+                        pass
                     elif result.get("audd_quota_exhausted"):
-                        st.error("❌ AudD quota exhausted")
-                        st.warning("⚠️ AcoustID (free) is still active but has a smaller catalog. To restore full fingerprinting, renew your AudD plan at [audd.io](https://audd.io).")
+                        st.error("AudD quota exhausted")
+                        st.caption(
+                            "AcoustID (free) is still active but has a smaller catalog. "
+                            "To restore full fingerprinting, renew your AudD plan at audd.io."
+                        )
                     else:
-                        st.error(f"❌ Processing failed: {result.get('error', 'Unknown error')}")
+                        st.error(f"Processing failed: {result.get('error', 'Unknown error')}")
                         if result.get("partial_data"):
-                            with st.expander("View partial data (for debugging)"):
+                            with st.expander("RAW RECORD"):
                                 st.json(result["partial_data"])
+            else:
+                st.markdown(
+                    f'<div style="font-size:13px;color:{MUTED};padding:16px">'
+                    f'Standing by.</div>',
+                    unsafe_allow_html=True,
+                )
 
     # Tab 2: Library
     with tab2:
