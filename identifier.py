@@ -374,7 +374,9 @@ def identify_tracks_from_audio_windows(audio_path: str, expected_tracks: int = 0
     except Exception:
         return []
 
-    WINDOW_SECONDS = 20
+    # Reels often give each track 10-20 s, so 20 s windows straddle two tracks.
+    # 12 s is still plenty for AcoustID and Shazam (they need ~5-10 s).
+    WINDOW_SECONDS = 12
     OVERLAP_SECONDS = 2  # Small overlap to catch boundaries
     window_starts = list(range(0, int(duration), WINDOW_SECONDS - OVERLAP_SECONDS))
 
@@ -455,11 +457,58 @@ def looks_like_instagram_handle(text: str) -> bool:
     return False
 
 
+_TRACKLIST_HEADER = re.compile(
+    r"^(tracks?(\s+by)?|track\s*list|tracklist|songs?(\s+by)?|music(\s+by)?|artists?|ids?|featuring)\s*[:\-]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def listed_artists(caption: str) -> list[str]:
+    """
+    Artists a caption lists one per line, e.g.
+
+        Tracks by:
+        @jpaulgetto
+        @steffdacampo
+        Foo Funkers
+
+    Taken from the lines under a header like "Tracks by:" / "Tracklist", or, with no
+    header, from 3+ lines that are nothing but an @handle. Collaborators on one track
+    count separately, so this can overcount tracks; use it as an upper bound.
+    """
+    lines = [l.strip() for l in (caption or "").splitlines()]
+    found = []
+    in_list = False
+    for line in lines:
+        if not line:
+            continue
+        if _TRACKLIST_HEADER.match(line):
+            in_list = True
+            continue
+        if in_list:
+            is_handle = re.fullmatch(r"@[\w.]+", line) is not None
+            is_short_name = (len(line) <= 40 and len(line.split()) <= 4
+                             and not line.startswith("#") and "http" not in line
+                             and not re.search(r"[.!?]$", line))
+            if is_handle or is_short_name:
+                found.append(line.lstrip("@").strip())
+                continue
+            in_list = False
+    if not found:
+        handles = [l for l in lines if re.fullmatch(r"@[\w.]+", l)]
+        if len(handles) >= 3:
+            found = [h[1:] for h in handles]
+    return found
+
+
 def is_multi_track_caption(caption: str) -> bool:
     """
     Detect captions that indicate a multi-track reel.
-    e.g. "3 tracks that...", "top 5 songs", "playlist of..."
+    e.g. "3 tracks that...", "top 5 songs", "playlist of...", or a "Tracks by:" list
+    naming two or more artists.
     """
+    if len(listed_artists(caption)) >= 2:
+        return True
     patterns = [
         r'\b\d+\s+tracks?\b',
         r'\b\d+\s+songs?\b',

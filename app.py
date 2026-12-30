@@ -16,7 +16,7 @@ from typing import Optional
 
 # Import our modules
 from reel_extractor import extract_reel_info, download_reel_audio, download_audio_with_fallback, download_reel_video
-from identifier import identify_track, is_multi_track_caption, looks_like_instagram_handle, identify_tracks_from_caption, identify_tracks_from_audio_windows
+from identifier import identify_track, is_multi_track_caption, looks_like_instagram_handle, identify_tracks_from_caption, identify_tracks_from_audio_windows, listed_artists
 from genre import classify_genre, get_genre_display
 from spotify_client import (
     get_spotify_client,
@@ -438,6 +438,9 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None, lock:
                 match = re.search(r'\btop\s+(\d+)\s+(?:tracks?|songs?)\b', caption_text, re.IGNORECASE)
                 if match:
                     expected_tracks = int(match.group(1))
+                if not expected_tracks:
+                    # "Tracks by:" lists: one line per artist (collaborators make this an upper bound)
+                    expected_tracks = len(listed_artists(caption_text))
                 
                 # Step 2: Get tracks from vision (video frames) as fallback
                 vision_tracks = []
@@ -499,7 +502,7 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None, lock:
                     audio_tracks = identify_tracks_from_audio_windows(
                         audio_path, 
                         expected_tracks=expected_tracks,
-                        max_shazam_calls=6
+                        max_shazam_calls=8
                     )
                     # Add audio tracks to groups and re-merge
                     for t in audio_tracks:
@@ -1168,6 +1171,7 @@ def main():
 
                 lines = [l.strip() for l in urls_text.split("\n") if l.strip()] if urls_text else []
                 ready_urls = []
+                logged_urls = []
                 validation_html = ""
 
                 for line in lines:
@@ -1183,6 +1187,7 @@ def main():
                     else:
                         existing = _lookup_by_reel_id(reel_id)
                         if existing:
+                            logged_urls.append(line)
                             artist = _esc(existing.get("artist") or "Unknown")
                             track_name = _esc(existing.get("track") or "Unknown")
                             date_str = _fmt_date(existing.get("captured_at"))
@@ -1203,6 +1208,15 @@ def main():
 
                 if validation_html:
                     st.markdown(validation_html, unsafe_allow_html=True)
+
+                # A reel may be logged with only some of its tracks (e.g. a multi-track
+                # reel read as one). Re-running is safe: tracks already in the library
+                # are skipped by the artist+track duplicate check.
+                if logged_urls and st.checkbox(
+                    "Re-run logged reels to look for tracks that were missed",
+                    key="rerun_logged",
+                ):
+                    ready_urls.extend(logged_urls)
 
                 n_ready = len(ready_urls)
                 btn_label = (
