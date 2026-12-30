@@ -505,6 +505,8 @@ def listed_artists(caption: str) -> list[str]:
             in_list = True
             continue
         if in_list:
+            if re.match(r"^(video|reel|post|photo)s? by\b", line, re.IGNORECASE):
+                break  # Instagram's "Video by <user>" title, appended after the caption
             is_handle = re.fullmatch(r"@[\w.]+", line) is not None
             is_short_name = (len(line) <= 40 and len(line.split()) <= 4
                              and not line.startswith("#") and "http" not in line
