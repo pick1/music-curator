@@ -379,6 +379,8 @@ def identify_tracks_from_audio_windows(audio_path: str, expected_tracks: int = 0
     WINDOW_SECONDS = 12
     OVERLAP_SECONDS = 2  # Small overlap to catch boundaries
     window_starts = list(range(0, int(duration), WINDOW_SECONDS - OVERLAP_SECONDS))
+    print(f"[identifier] Audio windows: {duration:.0f}s of audio, {len(window_starts)} windows of {WINDOW_SECONDS}s, "
+          f"expecting up to {expected_tracks or '?'} tracks")
 
     tracks = []
     shazam_calls = 0
@@ -408,18 +410,26 @@ def identify_tracks_from_audio_windows(audio_path: str, expected_tracks: int = 0
                 "-t", str(WINDOW_SECONDS), "-c", "copy", window_path, "-y", "-loglevel", "quiet"
             ], timeout=15, check=False)
 
+            span = f"{ws}-{ws + WINDOW_SECONDS}s"
             if not os.path.exists(window_path) or os.path.getsize(window_path) < 1000:
+                print(f"[identifier] Window {span}: could not cut audio")
                 continue
 
             # Try AcoustID first (free, no quota)
             acoustid_result = identify_with_acoustid(window_path)
             if acoustid_result and not acoustid_result.get("error") and acoustid_result.get("track"):
                 key = norm_key(acoustid_result)
+                found = f"{acoustid_result.get('artist')} — {acoustid_result.get('track')}"
                 if key not in seen_keys:
                     seen_keys.add(key)
                     acoustid_result["window_start"] = ws
                     tracks.append(acoustid_result)
-                    continue  # AcoustID succeeded, no need for Shazam
+                    print(f"[identifier] Window {span}: AcoustID found {found}")
+                else:
+                    print(f"[identifier] Window {span}: AcoustID found {found} again")
+                continue  # AcoustID matched; don't spend a Shazam call on this window
+
+            acoustid_note = acoustid_result.get("error") if acoustid_result else "no match"
 
             # AcoustID missed — try Shazam if quota allows
             if shazam_calls < max_shazam_calls:
@@ -427,10 +437,19 @@ def identify_tracks_from_audio_windows(audio_path: str, expected_tracks: int = 0
                 shazam_result = identify_with_shazam(window_path)
                 if shazam_result and not shazam_result.get("error") and shazam_result.get("track"):
                     key = norm_key(shazam_result)
+                    found = f"{shazam_result.get('artist')} — {shazam_result.get('track')}"
                     if key not in seen_keys:
                         seen_keys.add(key)
                         shazam_result["window_start"] = ws
                         tracks.append(shazam_result)
+                        print(f"[identifier] Window {span}: AcoustID {acoustid_note}; Shazam found {found}")
+                    else:
+                        print(f"[identifier] Window {span}: AcoustID {acoustid_note}; Shazam found {found} again")
+                else:
+                    shazam_note = shazam_result.get("error") if shazam_result else "no result"
+                    print(f"[identifier] Window {span}: AcoustID {acoustid_note}; Shazam {shazam_note}")
+            else:
+                print(f"[identifier] Window {span}: AcoustID {acoustid_note}; Shazam skipped (limit of {max_shazam_calls} calls reached)")
 
         except Exception as e:
             print(f"[identifier] Audio window {ws}s failed: {e}")

@@ -9,6 +9,7 @@ Three tabs:
 
 import html
 import re
+from urllib.parse import quote
 import streamlit as st
 import time
 from datetime import datetime
@@ -184,6 +185,7 @@ class SignalLock:
         self.step = -1
         self.note = ""
         self.method = None
+        self.methods = {}          # multi-track: method key -> tracks it found
         self.render()
 
     def set(self, step: int, note: str = "") -> None:
@@ -194,10 +196,12 @@ class SignalLock:
         """Drop-in for `with st.status(...) as status:` blocks."""
         return _LockStep(self, step, note)
 
-    def finish(self, state: str, id_method=None) -> None:
+    def finish(self, state: str, id_method=None, methods=None) -> None:
         self.state = state
         if id_method:
             self.method = _method_key(id_method)
+        if methods:
+            self.methods = dict(methods)
         self.render()
 
     def _status_line(self) -> str:
@@ -233,7 +237,10 @@ class SignalLock:
         rows = ""
         for i, (key, name) in enumerate(_METHODS):
             color = MUTED
-            if self.state == "idle" or (running and self.step < 1):
+            if self.methods and not running:
+                n = self.methods.get(key, 0)
+                result, color = (f"Locked · {n} track{'s' if n != 1 else ''}", ORANGE) if n else ("—", MUTED)
+            elif self.state == "idle" or (running and self.step < 1):
                 result = "Standing by"
             elif running and self.step == 1:
                 result = "Listening…"
@@ -304,6 +311,19 @@ def _card(border: str, label: str, label_color: str, title=None, artist=None, ro
                  f'text-decoration:none;font-weight:600;letter-spacing:0.16em;font-size:14px">{_esc(text)}</a>')
     st.markdown(f'<div style="border:1px solid {border};padding:20px 22px;margin:12px 0 4px">{head}{body}</div>',
                 unsafe_allow_html=True)
+
+
+def _unmatched_artists(listed: list, found_artists: list) -> list:
+    """Caption-listed artists with no identified track. 'jpaulgetto' matches 'J Paul Getto'."""
+    def norm(x):
+        return re.sub(r"[^a-z0-9]", "", (x or "").lower())
+    found = [norm(a) for a in found_artists if norm(a)]
+    missed = []
+    for name in listed:
+        n = norm(name)
+        if n and not any(n in f or f in n for f in found):
+            missed.append(name)
+    return missed
 
 
 def _spotify_button(track_id):
@@ -559,7 +579,8 @@ def process_reel_pipeline(url: str, mirror_playlist_id: str | None = None, lock:
                 return {
                     "success": True,
                     "multi_track": True,
-                    "results": results
+                    "results": results,
+                    "listed_artists": listed_artists(caption_text),
                 }
             
             # Single track processing (original logic)
@@ -1274,12 +1295,28 @@ def main():
 
                     if result.get("success") and result.get("multi_track"):
                         tracks = result.get("results", [])
-                        lock.finish("done", "caption")
+                        found = [t.get("data") or {} for t in tracks if t.get("success") or t.get("duplicate")]
+                        methods = {}
+                        for d in found:
+                            k = _method_key(d.get("id_method"))
+                            methods[k] = methods.get(k, 0) + 1
+                        lock.finish("done", methods=methods)
                         st.markdown(
                             f'<div style="margin-top:12px;font-size:12px;font-weight:600;letter-spacing:0.24em;'
                             f'color:{ORANGE}">MULTI-TRACK REEL · {len(tracks)} TRACKS</div>',
                             unsafe_allow_html=True,
                         )
+                        missed = _unmatched_artists(result.get("listed_artists") or [],
+                                                    [d.get("artist") or "" for d in found])
+                        if missed:
+                            links = " · ".join(
+                                f'<a href="https://open.spotify.com/search/{quote(name)}" target="_blank" '
+                                f'rel="noopener">{_esc(name)}</a>' for name in missed)
+                            st.markdown(
+                                f'<div style="margin-top:6px;font-size:14px;color:{MUTED}">'
+                                f'Named in the caption but not found in the audio: {links}</div>',
+                                unsafe_allow_html=True,
+                            )
                         for track_result in tracks:
                             if track_result.get("duplicate"):
                                 d = track_result.get("data", {})
