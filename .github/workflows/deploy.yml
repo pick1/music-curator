@@ -1,0 +1,85 @@
+# Deploy Disco to floorBoard whenever master changes.
+#
+# Runs on a self-hosted GitHub Actions runner installed on floorBoard as user dp,
+# registered with the label "floorboard". It fast-forwards the live checkout in
+# ~/projects/music-curator to the pushed commit, compiles, restarts
+# disco.service and checks Streamlit's health endpoint. If anything after the
+# update fails, it moves the checkout back to the previous commit and restarts.
+#
+# It never touches untracked or ignored files (.env, music_curator.db,
+# .spotify_cache), and refuses to deploy if floorBoard is not on master or has
+# uncommitted changes to tracked files.
+
+name: Deploy to floorBoard
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-floorboard
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.repository == 'pick1/music-curator'
+    runs-on: [self-hosted, floorboard]
+    timeout-minutes: 10
+    env:
+      APP_DIR: /home/dp/projects/music-curator
+    steps:
+      - name: Fast-forward the live checkout
+        id: update
+        run: |
+          set -euo pipefail
+          cd "$APP_DIR"
+          branch=$(git rev-parse --abbrev-ref HEAD)
+          if [ "$branch" != "master" ]; then
+            echo "::error::floorBoard's checkout is on '$branch', not master. Run 'git switch master' there first."
+            exit 1
+          fi
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "::error::floorBoard has uncommitted changes to tracked files; not deploying over them."
+            git status --short --untracked-files=no
+            exit 1
+          fi
+          echo "prev=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git fetch origin master
+          git merge --ff-only "$GITHUB_SHA"
+          echo "Now at $(git log --oneline -1)"
+
+      - name: Compile
+        run: |
+          set -euo pipefail
+          cd "$APP_DIR"
+          git ls-files -z '*.py' | xargs -0 venv/bin/python -m py_compile
+
+      - name: Restart disco
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemctl --user restart disco.service
+
+      - name: Health check
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8511/_stcore/health; then echo; exit 0; fi
+            sleep 2
+          done
+          echo "::error::disco did not come back healthy on :8511"
+          exit 1
+
+      - name: Roll back on failure
+        if: failure() && steps.update.outputs.prev != ''
+        run: |
+          cd "$APP_DIR"
+          prev="${{ steps.update.outputs.prev }}"
+          if [ "$(git rev-parse HEAD)" != "$prev" ]; then
+            git reset --keep "$prev"
+            echo "Rolled back to $(git log --oneline -1)"
+          fi
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemctl --user restart disco.service
