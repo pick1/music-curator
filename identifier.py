@@ -374,11 +374,16 @@ def identify_tracks_from_audio_windows(audio_path: str, expected_tracks: int = 0
     except Exception:
         return []
 
-    # Reels often give each track 10-20 s, so 20 s windows straddle two tracks.
-    # 12 s is still plenty for AcoustID and Shazam (they need ~5-10 s).
-    WINDOW_SECONDS = 12
-    OVERLAP_SECONDS = 2  # Small overlap to catch boundaries
-    window_starts = list(range(0, int(duration), WINDOW_SECONDS - OVERLAP_SECONDS))
+    # Size windows to the reel: when several tracks share a short reel (e.g. 4 in
+    # 41 s), a window longer than one track's slot straddles two and Shazam reports
+    # only the louder one. Aim for ~80% of a slot, between 6 and 12 s (Shazam needs
+    # roughly 5 s), with 2 s overlap. Skip windows that would hold under 4 s of audio.
+    if expected_tracks:
+        WINDOW_SECONDS = int(min(12, max(6, round(duration / expected_tracks * 0.8))))
+    else:
+        WINDOW_SECONDS = 12
+    STEP_SECONDS = max(4, WINDOW_SECONDS - 2)
+    window_starts = list(range(0, max(1, int(duration - 3)), STEP_SECONDS))
     print(f"[identifier] Audio windows: {duration:.0f}s of audio, {len(window_starts)} windows of {WINDOW_SECONDS}s, "
           f"expecting up to {expected_tracks or '?'} tracks")
 
